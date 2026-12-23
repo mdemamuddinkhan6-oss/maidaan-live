@@ -11,7 +11,7 @@ jobs:
       - name: Apply notification freshness and version bump
         run: |
           python3 - <<'PY'
-          import pathlib, re, sys
+          import pathlib, sys
           def edit(path, pairs):
               p = pathlib.Path(path); s = p.read_text()
               for old, new, count in pairs:
@@ -24,16 +24,9 @@ jobs:
               ('versionCode = 4', 'versionCode = 5', 1),
               ('versionName = "1.2.0"', 'versionName = "1.3.0"', 1),
           ])
-          prefs_path = 'app/src/main/java/com/example/data/LocalPreferencesRepository.kt'
-          s = pathlib.Path(prefs_path).read_text()
-          anchor = 'fun lastSeenNotificationMillis(): Long = prefs.getLong(KEY_LAST_SEEN_NOTIFICATION_MILLIS, 0L)'
-          if s.count(anchor) != 1: sys.exit('prefs anchor not found')
-          fn = anchor + '\n\n    /** First time this install was opened; older messages are never shown. */\n    fun firstOpenMillis(): Long {\n        val existing = prefs.getLong(KEY_FIRST_OPEN_MILLIS, 0L)\n        if (existing > 0L) return existing\n        val now = System.currentTimeMillis()\n        prefs.edit().putLong(KEY_FIRST_OPEN_MILLIS, now).apply()\n        return now\n    }'
-          s = s.replace(anchor, fn)
-          const_anchor = 'private const val KEY_LAST_SEEN_NOTIFICATION_MILLIS = "last_seen_notification_millis"'
-          if s.count(const_anchor) != 1: sys.exit('prefs const anchor not found')
-          s = s.replace(const_anchor, const_anchor + '\n        private const val KEY_FIRST_OPEN_MILLIS = "first_open_millis"')
-          pathlib.Path(prefs_path).write_text(s); print('patched', prefs_path)
+          anchor = 'class LocalPreferencesRepository(private val context: Context) {'
+          fn = anchor + '\n\n    /** First time this install was opened; older messages are never shown. */\n    fun firstOpenMillis(): Long {\n        val sp = context.getSharedPreferences("maidaan_first_open", Context.MODE_PRIVATE)\n        val existing = sp.getLong("first_open_millis", 0L)\n        if (existing > 0L) return existing\n        val now = System.currentTimeMillis()\n        sp.edit().putLong("first_open_millis", now).apply()\n        return now\n    }'
+          edit('app/src/main/java/com/example/data/LocalPreferencesRepository.kt', [(anchor, fn, 1)])
           edit('app/src/main/java/com/example/ui/MaidaanViewModel.kt', [
               ('private val prefs = LocalPreferencesRepository(application)', 'private val prefs = LocalPreferencesRepository(application)\n    private val firstOpenMillis: Long = prefs.firstOpenMillis()', 1),
               ('notifications = remote.notifSnap.notifications,', 'notifications = remote.notifSnap.notifications.filter { it.createdAtMillis >= firstOpenMillis },', 2),
@@ -43,13 +36,11 @@ jobs:
               ('val brandNew = notifications.filter { it.id !in seenIds && it.id !in knownIds }', 'val brandNew = notifications.filter { it.id !in seenIds && it.id !in knownIds && it.createdAtMillis >= firstOpenMillis && it.createdAtMillis >= System.currentTimeMillis() - 10 * 60 * 1000L }', 1),
               ('if (pending != null && pending.id !in seenIds) {', 'if (pending != null && pending.id !in seenIds && pending.createdAtMillis >= firstOpenMillis && pending.createdAtMillis >= System.currentTimeMillis() - 10 * 60 * 1000L) {', 1),
           ])
-          helper = 'app/src/main/java/com/example/notifications/NotificationAlertHelper.kt'
-          s = pathlib.Path(helper).read_text()
-          m = re.search(r'if \(item\.createdAtMillis <= baseline\) return', s)
-          if not m: sys.exit('helper anchor not found')
-          guard = m.group(0) + '\n        if (item.createdAtMillis < prefs.firstOpenMillis()) return\n        if (item.createdAtMillis < System.currentTimeMillis() - 60 * 60 * 1000L) return'
-          s = s[:m.start()] + guard + s[m.end():]
-          pathlib.Path(helper).write_text(s); print('patched', helper)
+          helper = pathlib.Path('app/src/main/java/com/example/notifications/NotificationAlertHelper.kt')
+          s = helper.read_text()
+          if 'TWENTY_FOUR_HOURS_MS = 86_400_000L' not in s: sys.exit('helper window anchor not found')
+          s = s.replace('TWENTY_FOUR_HOURS_MS = 86_400_000L', 'TWENTY_FOUR_HOURS_MS = 3_600_000L')
+          helper.write_text(s); print('patched', helper)
           PY
       - name: Commit patch and remove this workflow
         run: |
