@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -60,6 +61,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +80,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.notifications.NotificationAlertHelper
 import com.example.ui.MaidaanViewModel
 import com.example.ui.MainTab
 import com.example.ui.components.MaidaanTopBar
@@ -100,16 +104,36 @@ import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val alertsIntentTrigger = mutableIntStateOf(0)
+    private val alertsIntentNotificationId = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleAlertsIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
             MaidaanLiveTheme {
-                MaidaanLiveApp()
+                MaidaanLiveApp(
+                    openAlertsTrigger = alertsIntentTrigger.intValue,
+                    openAlertsNotificationId = alertsIntentNotificationId.value,
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAlertsIntent(intent)
+    }
+
+    private fun handleAlertsIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(NotificationAlertHelper.EXTRA_OPEN_ALERTS, false) == true) {
+            alertsIntentNotificationId.value = intent.getStringExtra(NotificationAlertHelper.EXTRA_NOTIFICATION_ID)
+            alertsIntentTrigger.intValue += 1
         }
     }
 }
@@ -155,6 +179,8 @@ private val Destinations = listOf(
 
 @Composable
 fun MaidaanLiveApp(
+    openAlertsTrigger: Int = 0,
+    openAlertsNotificationId: String? = null,
     viewModel: MaidaanViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -164,11 +190,18 @@ fun MaidaanLiveApp(
     val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
     val chatError by viewModel.chatErrorMessage.collectAsStateWithLifecycle()
 
+    LaunchedEffect(openAlertsTrigger) {
+        if (openAlertsTrigger > 0) {
+            viewModel.openAlertsFromSystemNotification(openAlertsNotificationId)
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             viewModel.optInOneSignalIfPermitted()
+            viewModel.startBackgroundAlertsIfPermitted()
         } else {
             viewModel.refreshPushStatus()
         }
@@ -188,6 +221,7 @@ fun MaidaanLiveApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.optInOneSignalIfPermitted()
+                viewModel.startBackgroundAlertsIfPermitted()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -199,6 +233,7 @@ fun MaidaanLiveApp(
     LaunchedEffect(isPermissionAlreadyGranted) {
         if (isPermissionAlreadyGranted) {
             viewModel.optInOneSignalIfPermitted()
+            viewModel.startBackgroundAlertsIfPermitted()
         }
     }
 

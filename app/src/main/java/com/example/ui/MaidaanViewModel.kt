@@ -1,22 +1,14 @@
 package com.example.ui
 
 import android.app.Application
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.MainActivity
 import com.example.data.AppSettings
 import com.example.data.ChatMessage
 import com.example.data.ConnectionState
@@ -28,6 +20,8 @@ import com.example.data.NotificationsSnapshot
 import com.example.data.OneSignalPushBridge
 import com.example.data.StreamItem
 import com.example.data.StreamsSnapshot
+import com.example.notifications.AlertsBackgroundManager
+import com.example.notifications.NotificationAlertHelper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -217,6 +211,18 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         OneSignalPushBridge.refreshPushStatus(getApplication())
     }
 
+    fun startBackgroundAlertsIfPermitted() {
+        AlertsBackgroundManager.startIfPermitted(getApplication(), startForegroundService = true)
+    }
+
+    fun openAlertsFromSystemNotification(notificationId: String?) {
+        closePlayer()
+        selectTab(MainTab.NOTIFICATIONS)
+        if (!notificationId.isNullOrBlank()) {
+            markNotificationRead(notificationId)
+        }
+    }
+
     fun checkAndShowInitialNotificationPopup() {
         val pending = pendingInitialNotification ?: return
         pendingInitialNotification = null
@@ -246,6 +252,14 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             if (recentUnseen != null) {
                 pendingInitialNotification = recentUnseen
             }
+
+            // Seed background baseline for notifications other than pending recentUnseen so background
+            // service/worker won't duplicate historical notifications.
+            val baselineItems = notifications.filter { it.id != recentUnseen?.id }
+            val maxTime = baselineItems.maxOfOrNull { it.createdAtMillis } ?: 0L
+            viewModelScope.launch {
+                prefs.seedSystemNotificationBaseline(baselineItems.map { it.id }, maxTime)
+            }
             return
         }
 
@@ -262,9 +276,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.markPopupSeen(item.id)
             activePopup.value = item
-            if (!OneSignalPushBridge.wasRecentlyDeliveredByOneSignal(item.title, item.message)) {
-                postSystemNotification(getApplication(), item)
-            }
+            NotificationAlertHelper.postIfNew(getApplication(), item, forceRepost = false)
             playNotificationSoundAndVibrate(getApplication())
         }
     }
@@ -285,56 +297,9 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.markPopupSeen(latest.id)
             activePopup.value = latest
-            postSystemNotification(getApplication(), latest)
+            NotificationAlertHelper.postIfNew(getApplication(), latest, forceRepost = true)
             playNotificationSoundAndVibrate(getApplication())
         }
-    }
-
-    private fun postSystemNotification(context: Context, item: NotificationItem) {
-        try {
-            val channelId = OneSignalPushBridge.ALERT_CHANNEL_ID
-            val notificationManager = NotificationManagerCompat.from(context)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val channel = NotificationChannel(
-                    channelId,
-                    "Maidaan Live Match Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Live sports match updates and breaking notifications"
-                    enableVibration(true)
-                    vibrationPattern = longArrayOf(0, 300, 150, 300)
-                }
-                notificationManager.createNotificationChannel(channel)
-            }
-
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                item.id.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(item.title)
-                .setContentText(item.message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(item.message))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setAutoCancel(true)
-                .setContentIntent(pendingIntent)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .build()
-
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ActivityCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                notificationManager.notify(item.id.hashCode(), notification)
-            }
-        } catch (_: Exception) {}
     }
 
     fun dismissPopup() {

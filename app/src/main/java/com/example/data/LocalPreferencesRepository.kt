@@ -3,10 +3,12 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.maidaanDataStore by preferencesDataStore(name = "maidaan_live_prefs")
@@ -18,6 +20,8 @@ class LocalPreferencesRepository(private val context: Context) {
         val REMINDER_IDS = stringSetPreferencesKey("reminder_stream_ids")
         val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")
         val SEEN_POPUP_IDS = stringSetPreferencesKey("seen_popup_notification_ids")
+        val SEEN_SYSTEM_NOTIF_IDS = stringSetPreferencesKey("seen_system_notification_ids")
+        val LAST_ALERT_TIME_MS = longPreferencesKey("last_alert_time_ms")
         val PERMISSION_SCREEN_SHOWN = booleanPreferencesKey("permission_screen_shown")
         val GUEST_DISPLAY_NAME = stringPreferencesKey("guest_display_name")
     }
@@ -44,6 +48,40 @@ class LocalPreferencesRepository(private val context: Context) {
 
     val guestDisplayName: Flow<String> = context.maidaanDataStore.data.map { prefs ->
         prefs[Keys.GUEST_DISPLAY_NAME].orEmpty()
+    }
+
+    suspend fun getSeenSystemNotificationIds(): Set<String> {
+        return context.maidaanDataStore.data.first()[Keys.SEEN_SYSTEM_NOTIF_IDS] ?: emptySet()
+    }
+
+    suspend fun getLastAlertTimeMs(): Long {
+        return context.maidaanDataStore.data.first()[Keys.LAST_ALERT_TIME_MS] ?: 0L
+    }
+
+    suspend fun recordSystemNotificationDelivered(notificationId: String, createdAtMillis: Long) {
+        if (notificationId.isBlank()) return
+        context.maidaanDataStore.edit { prefs ->
+            val currentIds = prefs[Keys.SEEN_SYSTEM_NOTIF_IDS] ?: emptySet()
+            val updatedIds = (currentIds + notificationId).toList().takeLast(200).toSet()
+            prefs[Keys.SEEN_SYSTEM_NOTIF_IDS] = updatedIds
+            val currentTime = prefs[Keys.LAST_ALERT_TIME_MS] ?: 0L
+            if (createdAtMillis > currentTime) {
+                prefs[Keys.LAST_ALERT_TIME_MS] = createdAtMillis
+            }
+        }
+    }
+
+    suspend fun seedSystemNotificationBaseline(notificationIds: Collection<String>, maxCreatedAtMillis: Long) {
+        context.maidaanDataStore.edit { prefs ->
+            val currentIds = prefs[Keys.SEEN_SYSTEM_NOTIF_IDS] ?: emptySet()
+            val updatedIds = (currentIds + notificationIds.filter { it.isNotBlank() }).toList().takeLast(200).toSet()
+            prefs[Keys.SEEN_SYSTEM_NOTIF_IDS] = updatedIds
+            val currentTime = prefs[Keys.LAST_ALERT_TIME_MS] ?: 0L
+            val targetTime = maxOf(currentTime, maxCreatedAtMillis)
+            if (targetTime > 0L) {
+                prefs[Keys.LAST_ALERT_TIME_MS] = targetTime
+            }
+        }
     }
 
     suspend fun toggleFavorite(streamId: String) {
