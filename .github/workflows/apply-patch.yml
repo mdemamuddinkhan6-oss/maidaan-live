@@ -30,11 +30,10 @@ jobs:
           edit('app/src/main/java/com/example/ui/MaidaanViewModel.kt', [
               ('private val prefs = LocalPreferencesRepository(application)', 'private val prefs = LocalPreferencesRepository(application)\n    private val firstOpenMillis: Long = prefs.firstOpenMillis()', 1),
               ('notifications = remote.notifSnap.notifications,', 'notifications = remote.notifSnap.notifications.filter { it.createdAtMillis >= firstOpenMillis },', 2),
-              ('val twentyFourHoursAgo = now - 24 * 60 * 60 * 1000L', 'val freshCutoff = maxOf(firstOpenMillis, now - 10 * 60 * 1000L)', 1),
-              ('twentyFourHoursAgo', 'freshCutoff', 1),
-              (' ?: notifications.firstOrNull { it.id !in seenIds }', '', 1),
-              ('val brandNew = notifications.filter { it.id !in seenIds && it.id !in knownIds }', 'val brandNew = notifications.filter { it.id !in seenIds && it.id !in knownIds && it.createdAtMillis >= firstOpenMillis && it.createdAtMillis >= System.currentTimeMillis() - 10 * 60 * 1000L }', 1),
-              ('if (pending != null && pending.id !in seenIds) {', 'if (pending != null && pending.id !in seenIds && pending.createdAtMillis >= firstOpenMillis && pending.createdAtMillis >= System.currentTimeMillis() - 10 * 60 * 1000L) {', 1),
+              ('val twentyFourHoursAgo = System.currentTimeMillis() - 86_400_000L', 'val twentyFourHoursAgo = maxOf(firstOpenMillis, System.currentTimeMillis() - 600_000L)', 1),
+              (' ?: notifications.firstOrNull { it.id !in seenPopupIds }', '', 1),
+              ('val brandNew = notifications.filter { it.id !in previousNotificationIds && it.id !in seenPopupIds }', 'val brandNew = notifications.filter { it.id !in previousNotificationIds && it.id !in seenPopupIds && it.createdAtMillis >= firstOpenMillis && it.createdAtMillis >= System.currentTimeMillis() - 600_000L }', 1),
+              ('if (pending.id !in uiState.value.seenPopupIds) {', 'if (pending.id !in uiState.value.seenPopupIds && pending.createdAtMillis >= firstOpenMillis && pending.createdAtMillis >= System.currentTimeMillis() - 600_000L) {', 1),
           ])
           helper = pathlib.Path('app/src/main/java/com/example/notifications/NotificationAlertHelper.kt')
           s = helper.read_text()
