@@ -16,6 +16,7 @@ import com.example.R
 import com.example.data.LocalPreferencesRepository
 import com.example.data.NotificationItem
 import com.example.data.OneSignalPushBridge
+import com.example.data.StreamItem
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -46,7 +47,7 @@ object NotificationAlertHelper {
             "Maidaan Live Match Alerts",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Live sports match updates and breaking notifications"
+            description = "Live sports match alerts and breaking updates"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 300, 150, 300)
             setSound(soundUri, audioAttributes)
@@ -85,7 +86,7 @@ object NotificationAlertHelper {
         return NotificationCompat.Builder(context, SERVICE_STATUS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_bell)
             .setContentTitle("Maidaan Live alerts ON")
-            .setContentText("Live match updates ke liye alerts chalu hain")
+            .setContentText("Listening for live match updates in the background")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)
@@ -95,8 +96,7 @@ object NotificationAlertHelper {
     }
 
     /**
-     * Pure selection helper for background sync/polling.
-     * Ensures no old alerts are spammed on cold baseline and no duplicate IDs are alerted.
+     * Pure selection helper for background notification polling.
      */
     fun selectNewAlertsForBackground(
         items: List<NotificationItem>,
@@ -115,6 +115,43 @@ object NotificationAlertHelper {
             .filter { it.createdAtMillis > effectiveCutoff }
             .sortedBy { it.createdAtMillis }
             .toList()
+    }
+
+    /**
+     * Pure selection helper for newly-live streams deduped by streamId + liveEventTimestampMs.
+     * Allows a match going live again later (with a newer timestamp) to trigger a new alert.
+     */
+    fun selectNewLiveStreamAlerts(
+        streams: List<StreamItem>,
+        seenLiveKeys: Set<String>,
+    ): List<StreamItem> {
+        if (streams.isEmpty()) return emptyList()
+        return streams
+            .asSequence()
+            .filter { it.isLive }
+            .filter { it.liveAlertKey !in seenLiveKeys }
+            .sortedByDescending { it.liveEventTimestampMs }
+            .toList()
+    }
+
+    fun buildLiveStreamNotificationItem(stream: StreamItem): NotificationItem {
+        val message = if (stream.subtitle.isNotBlank() && stream.subtitle != stream.title) {
+            "${stream.subtitle} — Live now - tap to watch"
+        } else {
+            "Live now - tap to watch"
+        }
+        return NotificationItem(
+            id = stream.liveAlertKey,
+            title = stream.title,
+            message = message,
+            createdAtMillis = stream.liveEventTimestampMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            formattedTime = "Live now",
+            streamId = stream.id,
+            category = "live_match",
+            isActive = true,
+            headsUp = true,
+            priority = 2,
+        )
     }
 
     suspend fun postIfNew(
@@ -151,7 +188,6 @@ object NotificationAlertHelper {
         val maxCreatedAt = items.maxOfOrNull { it.createdAtMillis } ?: 0L
 
         if (isInitialListenerSnapshot && lastAlertTimeMs == 0L && seenIds.isEmpty()) {
-            // Establish baseline without spamming historical notifications on initial service attach
             prefs.seedSystemNotificationBaseline(
                 notificationIds = items.map { it.id },
                 maxCreatedAtMillis = maxOf(maxCreatedAt, System.currentTimeMillis()),
@@ -174,9 +210,7 @@ object NotificationAlertHelper {
         }
 
         val canNotify = OneSignalPushBridge.hasSystemNotificationPermission(appContext)
-        // Post up to 3 most recent unseen alerts to avoid spamming if user was offline long
-        val toPost = candidates.takeLast(3)
-        toPost.forEach { item ->
+        candidates.takeLast(3).forEach { item ->
             prefs.recordSystemNotificationDelivered(item.id, item.createdAtMillis)
             if (canNotify && !OneSignalPushBridge.wasRecentlyDeliveredByOneSignal(item.title, item.message)) {
                 postHeadsUpSystemNotification(appContext, item)
@@ -189,6 +223,37 @@ object NotificationAlertHelper {
         )
     }
 
+    suspend fun processBackgroundLiveStreams(
+        context: Context,
+        streams: List<StreamItem>,
+        isInitialListenerSnapshot: Boolean,
+    ) = postMutex.withLock {
+        val liveStreams = streams.filter { it.isLive }
+        if (liveStreams.isEmpty()) return@withLock
+        val appContext = context.applicationContext
+        val prefs = LocalPreferencesRepository(appContext)
+        val seenKeys = prefs.getSeenLiveAlertKeys()
+
+        if (isInitialListenerSnapshot && seenKeys.isEmpty()) {
+            prefs.recordLiveAlertKeys(liveStreams.map { it.liveAlertKey })
+            return@withLock
+        }
+
+        val newlyLive = selectNewLiveStreamAlerts(liveStreams, seenKeys)
+        if (newlyLive.isEmpty()) return@withLock
+
+        prefs.recordLiveAlertKeys(newlyLive.map { it.liveAlertKey })
+        val canNotify = OneSignalPushBridge.hasSystemNotificationPermission(appContext)
+        if (!canNotify) return@withLock
+
+        newlyLive.take(2).forEach { stream ->
+            val alertItem = buildLiveStreamNotificationItem(stream)
+            if (!OneSignalPushBridge.wasRecentlyDeliveredByOneSignal(alertItem.title, alertItem.message)) {
+                postHeadsUpSystemNotification(appContext, alertItem)
+            }
+        }
+    }
+
     fun postHeadsUpSystemNotification(context: Context, item: NotificationItem): Boolean {
         if (!OneSignalPushBridge.hasSystemNotificationPermission(context)) {
             return false
@@ -196,7 +261,7 @@ object NotificationAlertHelper {
         return runCatching {
             ensureChannels(context)
             val intent = Intent(context, MainActivity::class.java).apply {
-                putExtra(EXTRA_OPEN_ALERTS, true)
+                putExtra(EXTRA_OPEN_ALERTS, item.streamId.isBlank())
                 putExtra(EXTRA_NOTIFICATION_ID, item.id)
                 putExtra(EXTRA_STREAM_ID, item.streamId)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or

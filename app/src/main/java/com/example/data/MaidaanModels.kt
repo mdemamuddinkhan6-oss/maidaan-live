@@ -6,6 +6,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class StreamHeaders(
+    val referer: String = "",
+    val origin: String = "",
+    val userAgent: String = "",
+)
+
 data class StreamItem(
     val id: String,
     val title: String,
@@ -14,6 +20,8 @@ data class StreamItem(
     val thumbnailUrl: String,
     val server1Url: String,
     val server2Url: String,
+    val server1Headers: StreamHeaders = StreamHeaders(),
+    val server2Headers: StreamHeaders = StreamHeaders(),
     val isLive: Boolean,
     val isUpcoming: Boolean,
     val statusLabel: String,
@@ -24,11 +32,29 @@ data class StreamItem(
     val team2Score: String,
     val startTimeText: String,
     val orderWeight: Long = 0L,
+    val liveEventTimestampMs: Long = 0L,
 ) {
     val hasServer1: Boolean get() = server1Url.isNotBlank()
     val hasServer2: Boolean get() = server2Url.isNotBlank()
     val hasBothServers: Boolean get() = hasServer1 && hasServer2
     val hasScore: Boolean get() = scoreText.isNotBlank() || team1Score.isNotBlank() || team2Score.isNotBlank()
+
+    /**
+     * Deduplication key combining stream ID + live timestamp so a match going live again later notifies again.
+     */
+    val liveAlertKey: String
+        get() = "live_${id}_${liveEventTimestampMs}"
+
+    fun matchesSearch(query: String): Boolean {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) return true
+        return title.lowercase(Locale.ROOT).contains(q) ||
+            subtitle.lowercase(Locale.ROOT).contains(q) ||
+            category.lowercase(Locale.ROOT).contains(q) ||
+            team1Name.lowercase(Locale.ROOT).contains(q) ||
+            team2Name.lowercase(Locale.ROOT).contains(q) ||
+            scoreText.lowercase(Locale.ROOT).contains(q)
+    }
 }
 
 data class AppSettings(
@@ -39,6 +65,19 @@ data class AppSettings(
     val bannerStreamId: String = "",
     val isBannerActive: Boolean = false,
 )
+
+data class AppUpdateInfo(
+    val isActive: Boolean = false,
+    val latestVersionCode: Int = 0,
+    val latestVersionName: String = "",
+    val apkUrl: String = "",
+    val forceUpdate: Boolean = false,
+    val updateMessage: String = "",
+) {
+    fun isUpdateRequired(currentVersionCode: Int): Boolean {
+        return isActive && latestVersionCode > currentVersionCode && apkUrl.trim().isNotEmpty()
+    }
+}
 
 data class NotificationItem(
     val id: String,
@@ -85,22 +124,33 @@ object FirestoreParsers {
             "subtitle", "description", "venue", "round", "league", "tournament"
         ).ifBlank { category }
 
-        val thumbnailUrl = firstNonBlankString(
-            data,
-            "thumbnailUrl", "thumbnail", "image", "imageUrl", "poster", "cover", "banner"
+        val thumbnailUrl = normalizeImageSource(
+            firstNonBlankString(
+                data,
+                "thumbnailUrl", "thumbnail", "imageUrl", "image", "poster", "posterUrl", "cover", "coverUrl", "banner", "bannerUrl"
+            )
         )
 
-        val rawUrl1 = firstNonBlankString(
-            data,
-            "m3u8Url", "streamUrl", "url", "m3u8", "server1Url", "server1", "hlsUrl", "link", "stream", "videoUrl"
+        val rawUrl1 = cleanUrlString(
+            firstNonBlankString(
+                data,
+                "m3u8Url", "streamUrl", "url", "m3u8", "server1Url", "server1", "hlsUrl", "link", "stream", "videoUrl", "playUrl"
+            )
         )
-        val rawUrl2 = firstNonBlankString(
-            data,
-            "backupM3u8Url", "server2Url", "server2", "backupUrl", "altUrl", "mirrorUrl", "streamUrl2", "backupStream"
+        val rawUrl2 = cleanUrlString(
+            firstNonBlankString(
+                data,
+                "backupM3u8Url", "server2Url", "server2", "backupUrl", "altUrl", "mirrorUrl", "streamUrl2", "backupStream", "hlsUrl2"
+            )
         )
+
+        val headers1 = parseHeaders(data, prefix = "", fallbackHeaders = null)
+        val headers2 = parseHeaders(data, prefix = "server2", fallbackHeaders = headers1)
 
         val server1Url = if (rawUrl1.isNotBlank()) rawUrl1 else rawUrl2
         val server2Url = if (rawUrl1.isNotBlank() && rawUrl2.isNotBlank() && rawUrl2 != rawUrl1) rawUrl2 else ""
+        val effectiveHeaders1 = if (rawUrl1.isNotBlank()) headers1 else headers2
+        val effectiveHeaders2 = if (server2Url.isNotBlank()) headers2 else StreamHeaders()
 
         val rawStatus = firstNonBlankString(data, "status", "state", "matchStatus").lowercase(Locale.ROOT)
         val explicitEnded = rawStatus in setOf("ended", "completed", "finished", "offline", "closed", "archived", "inactive") ||
@@ -170,9 +220,13 @@ object FirestoreParsers {
             data["startTime"] ?: data["matchTime"] ?: data["time"] ?: data["date"] ?: data["scheduledAt"]
         )
 
+        val liveTimestampMs = readTimestampMillis(
+            data["wentLiveAt"] ?: data["liveAt"] ?: data["startedAt"] ?: data["liveTimestamp"]
+                ?: data["updatedAt"] ?: data["createdAt"]
+        ) ?: 0L
+
         val orderWeight = readLong(data, "order", "priority", "sortOrder")
-            ?: readTimestampMillis(data["createdAt"] ?: data["updatedAt"])
-            ?: 0L
+            ?: liveTimestampMs
 
         return StreamItem(
             id = doc.id,
@@ -182,6 +236,8 @@ object FirestoreParsers {
             thumbnailUrl = thumbnailUrl,
             server1Url = server1Url,
             server2Url = server2Url,
+            server1Headers = effectiveHeaders1,
+            server2Headers = effectiveHeaders2,
             isLive = isLive,
             isUpcoming = isUpcoming,
             statusLabel = statusLabel,
@@ -192,7 +248,66 @@ object FirestoreParsers {
             team2Score = team2Score,
             startTimeText = startTimeText,
             orderWeight = orderWeight,
+            liveEventTimestampMs = liveTimestampMs,
         )
+    }
+
+    private fun parseHeaders(
+        data: Map<String, Any?>,
+        prefix: String,
+        fallbackHeaders: StreamHeaders?,
+    ): StreamHeaders {
+        val rawHeadersMap = if (prefix.isEmpty()) {
+            data["headers"] as? Map<*, *>
+        } else {
+            data["${prefix}Headers"] as? Map<*, *>
+        }
+
+        val referer = if (prefix.isEmpty()) {
+            firstNonBlankString(data, "referer", "Referer", "referrer", "server1Referer")
+                .ifBlank { readMapHeader(rawHeadersMap, "referer", "referrer") }
+        } else {
+            firstNonBlankString(data, "${prefix}Referer", "${prefix}Referrer", "backupReferer")
+                .ifBlank { readMapHeader(rawHeadersMap, "referer", "referrer") }
+                .ifBlank { fallbackHeaders?.referer.orEmpty() }
+        }
+
+        val origin = if (prefix.isEmpty()) {
+            firstNonBlankString(data, "origin", "Origin", "server1Origin")
+                .ifBlank { readMapHeader(rawHeadersMap, "origin") }
+        } else {
+            firstNonBlankString(data, "${prefix}Origin", "backupOrigin")
+                .ifBlank { readMapHeader(rawHeadersMap, "origin") }
+                .ifBlank { fallbackHeaders?.origin.orEmpty() }
+        }
+
+        val userAgent = if (prefix.isEmpty()) {
+            firstNonBlankString(data, "userAgent", "user_agent", "User-Agent", "server1UserAgent")
+                .ifBlank { readMapHeader(rawHeadersMap, "user-agent", "useragent") }
+        } else {
+            firstNonBlankString(data, "${prefix}UserAgent", "${prefix}User_agent", "backupUserAgent")
+                .ifBlank { readMapHeader(rawHeadersMap, "user-agent", "useragent") }
+                .ifBlank { fallbackHeaders?.userAgent.orEmpty() }
+        }
+
+        return StreamHeaders(
+            referer = referer.replace("\r", "").replace("\n", "").trim(),
+            origin = origin.replace("\r", "").replace("\n", "").trim(),
+            userAgent = userAgent.replace("\r", "").replace("\n", "").trim(),
+        )
+    }
+
+    private fun readMapHeader(map: Map<*, *>?, vararg keys: String): String {
+        if (map == null) return ""
+        val targetKeys = keys.map { it.lowercase(Locale.ROOT) }.toSet()
+        for ((k, v) in map) {
+            val keyStr = k?.toString()?.trim()?.lowercase(Locale.ROOT) ?: continue
+            if (keyStr in targetKeys) {
+                val valStr = v?.toString()?.trim().orEmpty()
+                if (valStr.isNotBlank() && valStr != "null") return valStr
+            }
+        }
+        return ""
     }
 
     fun parseSettings(
@@ -200,20 +315,46 @@ object FirestoreParsers {
         legacyBannerDocs: List<DocumentSnapshot> = emptyList(),
         appConfigDocs: List<DocumentSnapshot> = emptyList(),
     ): AppSettings {
+        // Always gather announcement from general/config/announcement docs so banner state never hides it
+        val globalMerged = linkedMapOf<String, Any?>()
+        val nonSpecialDocs = (settingsDocs + appConfigDocs)
+            .filterNot { it.id.equals("update", ignoreCase = true) }
+            .sortedByDescending { doc ->
+                when (doc.id.lowercase(Locale.ROOT)) {
+                    "general", "app", "appconfig", "config", "settings", "home", "announcement" -> 10
+                    "banner" -> 5
+                    else -> 1
+                }
+            }
+        for (doc in nonSpecialDocs.asReversed()) {
+            doc.data?.forEach { (k, v) ->
+                if (v != null && v.toString().isNotBlank()) {
+                    globalMerged[k] = v
+                }
+            }
+        }
+        val globalAnnouncement = firstNonBlankString(
+            globalMerged,
+            "announcement", "notice", "marquee", "ticker", "announcementText", "message", "subtitle"
+        )
+
         // 1. Primary: settings/banner document {imageUrl, title, linkUrl, isActive}
         val bannerDoc = settingsDocs.firstOrNull { it.id.equals("banner", ignoreCase = true) }
         if (bannerDoc != null && bannerDoc.exists()) {
             val data = bannerDoc.data.orEmpty()
-            val imageUrl = firstNonBlankString(
-                data,
-                "imageUrl", "bannerUrl", "banner", "heroBanner", "bannerImage", "image", "poster"
+            val imageUrl = normalizeImageSource(
+                firstNonBlankString(
+                    data,
+                    "imageUrl", "bannerUrl", "banner", "heroBanner", "bannerImage", "image", "poster"
+                )
             )
             val isActiveFlag = readBoolean(data, "isActive", "active", "enabled")
             val isActive = (isActiveFlag ?: imageUrl.isNotBlank()) && imageUrl.isNotBlank()
             val title = firstNonBlankString(data, "title", "bannerTitle", "headline", "heroTitle")
-            val linkUrl = firstNonBlankString(data, "linkUrl", "url", "bannerLink", "link")
+            val linkUrl = cleanUrlString(firstNonBlankString(data, "linkUrl", "url", "bannerLink", "link"))
             val streamId = firstNonBlankString(data, "bannerStreamId", "streamId", "featuredStreamId")
             val announcement = firstNonBlankString(data, "announcement", "subtitle", "description", "message")
+                .ifBlank { globalAnnouncement }
             return AppSettings(
                 bannerUrl = if (isActive) imageUrl else "",
                 bannerTitle = title,
@@ -228,16 +369,17 @@ object FirestoreParsers {
         val activeLegacyBanner = legacyBannerDocs.firstOrNull { doc ->
             val data = doc.data ?: return@firstOrNull false
             val active = readBoolean(data, "isActive", "active", "enabled") != false
-            val img = firstNonBlankString(data, "imageUrl", "bannerUrl", "banner", "image", "poster")
+            val img = normalizeImageSource(firstNonBlankString(data, "imageUrl", "bannerUrl", "banner", "image", "poster"))
             active && img.isNotBlank()
         }
         if (activeLegacyBanner != null) {
             val data = activeLegacyBanner.data.orEmpty()
-            val imageUrl = firstNonBlankString(data, "imageUrl", "bannerUrl", "banner", "image", "poster")
+            val imageUrl = normalizeImageSource(firstNonBlankString(data, "imageUrl", "bannerUrl", "banner", "image", "poster"))
             val title = firstNonBlankString(data, "title", "bannerTitle", "headline")
-            val linkUrl = firstNonBlankString(data, "linkUrl", "url", "bannerLink", "link")
+            val linkUrl = cleanUrlString(firstNonBlankString(data, "linkUrl", "url", "bannerLink", "link"))
             val streamId = firstNonBlankString(data, "bannerStreamId", "streamId", "featuredStreamId")
             val announcement = firstNonBlankString(data, "announcement", "subtitle", "description")
+                .ifBlank { globalAnnouncement }
             return AppSettings(
                 bannerUrl = imageUrl,
                 bannerTitle = title,
@@ -249,48 +391,50 @@ object FirestoreParsers {
         }
 
         // 3. Fallback: remaining settings docs or appConfig docs
-        val combinedDocs = settingsDocs + appConfigDocs
-        if (combinedDocs.isEmpty()) return AppSettings()
-        val merged = linkedMapOf<String, Any?>()
-        val sortedDocs = combinedDocs.sortedByDescending { doc ->
-            when (doc.id.lowercase(Locale.ROOT)) {
-                "general", "app", "appconfig", "config", "settings", "home" -> 10
-                else -> 1
-            }
-        }
-        for (doc in sortedDocs.asReversed()) {
-            doc.data?.forEach { (k, v) ->
-                if (v != null && v.toString().isNotBlank()) {
-                    merged[k] = v
-                }
-            }
-        }
-        val bannerUrl = firstNonBlankString(
-            merged,
-            "bannerUrl", "imageUrl", "banner", "heroBanner", "bannerImage", "image", "poster"
+        if (nonSpecialDocs.isEmpty()) return AppSettings()
+        val bannerUrl = normalizeImageSource(
+            firstNonBlankString(
+                globalMerged,
+                "bannerUrl", "imageUrl", "banner", "heroBanner", "bannerImage", "image", "poster"
+            )
         )
-        val activeFlag = readBoolean(merged, "isBannerActive", "bannerActive", "isActive", "active")
+        val activeFlag = readBoolean(globalMerged, "isBannerActive", "bannerActive", "isActive", "active")
         val isActive = (activeFlag ?: true) && bannerUrl.isNotBlank()
         val bannerTitle = firstNonBlankString(
-            merged,
+            globalMerged,
             "bannerTitle", "title", "headline", "heroTitle", "appName"
         )
-        val announcement = firstNonBlankString(
-            merged,
-            "announcement", "notice", "marquee", "ticker", "message", "subtitle"
-        )
-        val linkUrl = firstNonBlankString(merged, "linkUrl", "bannerLink", "url")
+        val linkUrl = cleanUrlString(firstNonBlankString(globalMerged, "linkUrl", "bannerLink", "url"))
         val bannerStreamId = firstNonBlankString(
-            merged,
+            globalMerged,
             "bannerStreamId", "streamId", "featuredStreamId"
         )
         return AppSettings(
             bannerUrl = if (isActive) bannerUrl else "",
             bannerTitle = bannerTitle,
-            announcement = announcement,
+            announcement = globalAnnouncement,
             bannerLinkUrl = linkUrl,
             bannerStreamId = bannerStreamId,
             isBannerActive = isActive,
+        )
+    }
+
+    fun parseUpdateInfo(doc: DocumentSnapshot?): AppUpdateInfo {
+        if (doc == null || !doc.exists()) return AppUpdateInfo()
+        val data = doc.data ?: return AppUpdateInfo()
+        val isActive = readBoolean(data, "isActive", "active", "enabled") ?: true
+        val latestVersionCode = readLong(data, "latestVersionCode", "versionCode", "minVersionCode")?.toInt() ?: 0
+        val latestVersionName = firstNonBlankString(data, "latestVersionName", "versionName", "version")
+        val apkUrl = cleanUrlString(firstNonBlankString(data, "apkUrl", "downloadUrl", "url", "link"))
+        val forceUpdate = readBoolean(data, "forceUpdate", "force", "isForce", "mandatory") ?: false
+        val updateMessage = firstNonBlankString(data, "updateMessage", "message", "changelog", "description", "notes")
+        return AppUpdateInfo(
+            isActive = isActive,
+            latestVersionCode = latestVersionCode,
+            latestVersionName = latestVersionName,
+            apkUrl = apkUrl,
+            forceUpdate = forceUpdate,
+            updateMessage = updateMessage,
         )
     }
 
@@ -374,6 +518,24 @@ object FirestoreParsers {
             createdAtMillis = millis,
             formattedTime = formattedTime,
         )
+    }
+
+    fun normalizeImageSource(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true)) return ""
+        if (cleaned.startsWith("data:image", ignoreCase = true)) {
+            return cleaned.replace("\r", "").replace("\n", "").trim()
+        }
+        if (cleaned.startsWith("//")) {
+            return "https:$cleaned"
+        }
+        return cleaned.replace("\r", "").replace("\n", "").trim()
+    }
+
+    fun cleanUrlString(raw: String): String {
+        val cleaned = raw.replace("\r", "").replace("\n", "").trim()
+        if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true)) return ""
+        return if (cleaned.startsWith("//")) "https:$cleaned" else cleaned
     }
 
     private fun firstNonBlankString(data: Map<String, Any?>, vararg keys: String): String {
@@ -474,19 +636,19 @@ object FirestoreParsers {
     }
 
     private fun formatChatTime(millis: Long): String {
-        if (millis <= 0L) return "Abhi"
+        if (millis <= 0L) return "Just now"
         return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(millis))
     }
 
     private fun formatRelativeOrDate(millis: Long, rawFallback: Any?): String {
         if (millis <= 0L) {
-            return (rawFallback as? String)?.trim().orEmpty().ifBlank { "Nayi Update" }
+            return (rawFallback as? String)?.trim().orEmpty().ifBlank { "New update" }
         }
         val diff = System.currentTimeMillis() - millis
         return when {
-            diff < 60_000L -> "Abhi"
-            diff < 3_600_000L -> "${diff / 60_000L} min pehle"
-            diff < 86_400_000L -> "${diff / 3_600_000L} hr pehle"
+            diff < 60_000L -> "Just now"
+            diff < 3_600_000L -> "${diff / 60_000L} min ago"
+            diff < 86_400_000L -> "${diff / 3_600_000L} hr ago"
             else -> SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(millis))
         }
     }

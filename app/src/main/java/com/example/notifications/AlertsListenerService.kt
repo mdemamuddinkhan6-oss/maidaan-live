@@ -21,7 +21,9 @@ class AlertsListenerService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var listenerRegistration: ListenerRegistration? = null
-    private var isFirstSnapshot = true
+    private var streamsListenerRegistration: ListenerRegistration? = null
+    private var isFirstNotifSnapshot = true
+    private var isFirstStreamSnapshot = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,45 +59,75 @@ class AlertsListenerService : Service() {
             return START_NOT_STICKY
         }
 
-        ensureFirestoreListener()
+        ensureFirestoreListeners()
         return START_STICKY
     }
 
-    private fun ensureFirestoreListener() {
-        if (listenerRegistration != null) return
-        runCatching {
-            val firestore = FirebaseProvider.getFirestore(applicationContext)
-            listenerRegistration = firestore.collection("notifications")
-                .addSnapshotListener(MetadataChanges.EXCLUDE) { snapshot, error ->
-                    if (error != null || snapshot == null) return@addSnapshotListener
-                    if (!OneSignalPushBridge.hasSystemNotificationPermission(applicationContext)) {
-                        stopSelf()
-                        return@addSnapshotListener
-                    }
+    private fun ensureFirestoreListeners() {
+        val firestore = runCatching { FirebaseProvider.getFirestore(applicationContext) }.getOrNull() ?: return
 
-                    val wasFirst = isFirstSnapshot
-                    isFirstSnapshot = false
+        if (listenerRegistration == null) {
+            runCatching {
+                listenerRegistration = firestore.collection("notifications")
+                    .addSnapshotListener(MetadataChanges.EXCLUDE) { snapshot, error ->
+                        if (error != null || snapshot == null) return@addSnapshotListener
+                        if (!OneSignalPushBridge.hasSystemNotificationPermission(applicationContext)) {
+                            stopSelf()
+                            return@addSnapshotListener
+                        }
 
-                    val parsed = snapshot.documents
-                        .mapNotNull { doc -> runCatching { FirestoreParsers.parseNotification(doc) }.getOrNull() }
-                        .sortedByDescending { it.createdAtMillis }
+                        val wasFirst = isFirstNotifSnapshot
+                        isFirstNotifSnapshot = false
 
-                    serviceScope.launch {
-                        runCatching {
-                            NotificationAlertHelper.processBackgroundNotifications(
-                                context = applicationContext,
-                                items = parsed,
-                                isInitialListenerSnapshot = wasFirst,
-                            )
+                        val parsed = snapshot.documents
+                            .mapNotNull { doc -> runCatching { FirestoreParsers.parseNotification(doc) }.getOrNull() }
+                            .sortedByDescending { it.createdAtMillis }
+
+                        serviceScope.launch {
+                            runCatching {
+                                NotificationAlertHelper.processBackgroundNotifications(
+                                    context = applicationContext,
+                                    items = parsed,
+                                    isInitialListenerSnapshot = wasFirst,
+                                )
+                            }
                         }
                     }
-                }
+            }
+        }
+
+        if (streamsListenerRegistration == null) {
+            runCatching {
+                streamsListenerRegistration = firestore.collection("streams")
+                    .addSnapshotListener(MetadataChanges.EXCLUDE) { snapshot, error ->
+                        if (error != null || snapshot == null) return@addSnapshotListener
+                        if (!OneSignalPushBridge.hasSystemNotificationPermission(applicationContext)) {
+                            stopSelf()
+                            return@addSnapshotListener
+                        }
+
+                        val wasFirst = isFirstStreamSnapshot
+                        isFirstStreamSnapshot = false
+
+                        val parsed = snapshot.documents
+                            .mapNotNull { doc -> runCatching { FirestoreParsers.parseStream(doc) }.getOrNull() }
+
+                        serviceScope.launch {
+                            runCatching {
+                                NotificationAlertHelper.processBackgroundLiveStreams(
+                                    context = applicationContext,
+                                    streams = parsed,
+                                    isInitialListenerSnapshot = wasFirst,
+                                )
+                            }
+                        }
+                    }
+            }
         }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // Ensure WorkManager periodic backup stays scheduled when task is swiped away
         if (OneSignalPushBridge.hasSystemNotificationPermission(applicationContext)) {
             AlertsBackgroundManager.schedulePeriodicPoll(applicationContext)
         }
@@ -104,6 +136,8 @@ class AlertsListenerService : Service() {
     override fun onDestroy() {
         listenerRegistration?.remove()
         listenerRegistration = null
+        streamsListenerRegistration?.remove()
+        streamsListenerRegistration = null
         serviceScope.cancel()
         super.onDestroy()
     }

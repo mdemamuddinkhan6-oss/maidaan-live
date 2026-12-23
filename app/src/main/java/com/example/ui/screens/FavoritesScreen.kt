@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ui.MaidaanUiState
-import com.example.ui.components.HindiEmptyStateCard
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MatchCard
 
 @Composable
@@ -46,24 +46,24 @@ fun FavoritesScreen(
         ) {
             item(key = "fav_header") {
                 Text(
-                    text = "Pasandida & Reminders",
+                    text = "Favorites & Reminders",
                     style = MaterialTheme.typography.headlineSmall,
                 )
             }
 
             if (favorites.isEmpty() && remindersOnly.isEmpty()) {
                 item(key = "fav_empty") {
-                    HindiEmptyStateCard(
+                    EmptyStateCard(
                         icon = Icons.Filled.FavoriteBorder,
-                        title = "Abhi koi match save nahi hai",
-                        subtitle = "Match card par Dil (Heart) ya Ghanti (Bell) dabakar apne pasandida matches yahan save karein.",
+                        title = "No saved matches yet",
+                        subtitle = "Tap the heart or bell icon on any match card to save it here.",
                     )
                 }
             } else {
                 if (favorites.isNotEmpty()) {
                     item(key = "fav_section_title") {
                         Text(
-                            text = "Pasandida Matches • Favorites (${favorites.size})",
+                            text = "Favorite Matches (${favorites.size})",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )

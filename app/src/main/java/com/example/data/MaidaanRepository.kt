@@ -3,6 +3,7 @@ package com.example.data
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -21,6 +22,12 @@ data class NotificationsSnapshot(
     val errorMessage: String? = null,
 )
 
+data class RefreshBundle(
+    val streams: List<StreamItem>,
+    val settings: AppSettings,
+    val updateInfo: AppUpdateInfo?,
+)
+
 class MaidaanRepository(private val firestore: FirebaseFirestore) {
 
     private val usesTopLevelChat = ConcurrentHashMap<String, Boolean>()
@@ -34,7 +41,7 @@ class MaidaanRepository(private val firestore: FirebaseFirestore) {
                         StreamsSnapshot(
                             streams = emptyList(),
                             connectionState = ConnectionState.ERROR,
-                            errorMessage = error.localizedMessage ?: "Server se connect nahi ho paya",
+                            errorMessage = error.localizedMessage ?: "Unable to connect to the server.",
                         )
                     )
                     return@addSnapshotListener
@@ -92,6 +99,64 @@ class MaidaanRepository(private val firestore: FirebaseFirestore) {
             bannersReg.remove()
             appConfigReg.remove()
         }
+    }
+
+    fun observeUpdateInfo(): Flow<AppUpdateInfo?> = callbackFlow {
+        val reg = firestore.collection("settings")
+            .document("update")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                val parsed = runCatching {
+                    FirestoreParsers.parseUpdateInfo(snapshot)
+                }.getOrNull()
+                trySend(parsed)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun refreshAllFromServer(): Result<RefreshBundle> = runCatching {
+        val streamsSnap = runCatching {
+            firestore.collection("streams").get(Source.SERVER).await()
+        }.getOrElse {
+            firestore.collection("streams").get().await()
+        }
+        val settingsSnap = runCatching {
+            firestore.collection("settings").get(Source.SERVER).await()
+        }.getOrElse {
+            firestore.collection("settings").get().await()
+        }
+        val bannersSnap = runCatching {
+            firestore.collection("banners").get(Source.SERVER).await()
+        }.getOrNull()
+        val appConfigSnap = runCatching {
+            firestore.collection("appConfig").get(Source.SERVER).await()
+        }.getOrNull()
+
+        val streams = streamsSnap.documents
+            .mapNotNull { doc -> runCatching { FirestoreParsers.parseStream(doc) }.getOrNull() }
+            .sortedWith(
+                compareByDescending<StreamItem> { it.isLive }
+                    .thenByDescending { it.orderWeight }
+                    .thenBy { it.title }
+            )
+
+        val settings = FirestoreParsers.parseSettings(
+            settingsDocs = settingsSnap.documents,
+            legacyBannerDocs = bannersSnap?.documents.orEmpty(),
+            appConfigDocs = appConfigSnap?.documents.orEmpty(),
+        )
+
+        val updateDoc = settingsSnap.documents.firstOrNull { it.id.equals("update", ignoreCase = true) }
+        val updateInfo = updateDoc?.let { runCatching { FirestoreParsers.parseUpdateInfo(it) }.getOrNull() }
+
+        RefreshBundle(
+            streams = streams,
+            settings = settings,
+            updateInfo = updateInfo,
+        )
     }
 
     fun observeNotifications(): Flow<NotificationsSnapshot> = callbackFlow {
@@ -172,7 +237,7 @@ class MaidaanRepository(private val firestore: FirebaseFirestore) {
     ): Result<Unit> = runCatching {
         val cleanName = userName.trim().ifBlank { "Guest" }
         val cleanMsg = messageText.trim()
-        require(cleanMsg.isNotEmpty()) { "Message khali nahi ho sakta" }
+        require(cleanMsg.isNotEmpty()) { "Message cannot be empty." }
 
         val payload = hashMapOf(
             "text" to cleanMsg,

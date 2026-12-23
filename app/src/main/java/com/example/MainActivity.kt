@@ -90,6 +90,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.UpdateScreen
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.ElevatedSurface
 import com.example.ui.theme.EmeraldDark
@@ -104,12 +105,13 @@ import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
-    private val alertsIntentTrigger = mutableIntStateOf(0)
-    private val alertsIntentNotificationId = mutableStateOf<String?>(null)
+    private val notifIntentTrigger = mutableIntStateOf(0)
+    private val notifIntentNotificationId = mutableStateOf<String?>(null)
+    private val notifIntentStreamId = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleAlertsIntent(intent)
+        handleNotificationIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -117,8 +119,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaidaanLiveTheme {
                 MaidaanLiveApp(
-                    openAlertsTrigger = alertsIntentTrigger.intValue,
-                    openAlertsNotificationId = alertsIntentNotificationId.value,
+                    openNotificationTrigger = notifIntentTrigger.intValue,
+                    openNotificationId = notifIntentNotificationId.value,
+                    openStreamId = notifIntentStreamId.value,
                 )
             }
         }
@@ -127,13 +130,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleAlertsIntent(intent)
+        handleNotificationIntent(intent)
     }
 
-    private fun handleAlertsIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(NotificationAlertHelper.EXTRA_OPEN_ALERTS, false) == true) {
-            alertsIntentNotificationId.value = intent.getStringExtra(NotificationAlertHelper.EXTRA_NOTIFICATION_ID)
-            alertsIntentTrigger.intValue += 1
+    private fun handleNotificationIntent(intent: Intent?) {
+        val openAlerts = intent?.getBooleanExtra(NotificationAlertHelper.EXTRA_OPEN_ALERTS, false) == true
+        val streamId = intent?.getStringExtra(NotificationAlertHelper.EXTRA_STREAM_ID)
+        val hasStream = !streamId.isNullOrBlank()
+        if (openAlerts || hasStream) {
+            notifIntentNotificationId.value = intent?.getStringExtra(NotificationAlertHelper.EXTRA_NOTIFICATION_ID)
+            notifIntentStreamId.value = streamId
+            notifIntentTrigger.intValue += 1
         }
     }
 }
@@ -179,8 +186,9 @@ private val Destinations = listOf(
 
 @Composable
 fun MaidaanLiveApp(
-    openAlertsTrigger: Int = 0,
-    openAlertsNotificationId: String? = null,
+    openNotificationTrigger: Int = 0,
+    openNotificationId: String? = null,
+    openStreamId: String? = null,
     viewModel: MaidaanViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -190,9 +198,12 @@ fun MaidaanLiveApp(
     val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
     val chatError by viewModel.chatErrorMessage.collectAsStateWithLifecycle()
 
-    LaunchedEffect(openAlertsTrigger) {
-        if (openAlertsTrigger > 0) {
-            viewModel.openAlertsFromSystemNotification(openAlertsNotificationId)
+    LaunchedEffect(openNotificationTrigger) {
+        if (openNotificationTrigger > 0) {
+            viewModel.openFromSystemNotification(
+                notificationId = openNotificationId,
+                streamId = openStreamId,
+            )
         }
     }
 
@@ -235,6 +246,18 @@ fun MaidaanLiveApp(
             viewModel.optInOneSignalIfPermitted()
             viewModel.startBackgroundAlertsIfPermitted()
         }
+    }
+
+    // Check Update Gate BEFORE permission screen and main content
+    val updateRequired = uiState.updateInfo.isUpdateRequired(BuildConfig.VERSION_CODE)
+    val shouldShowUpdateScreen = updateRequired && (uiState.updateInfo.forceUpdate || !uiState.updateDismissedForSession)
+    if (shouldShowUpdateScreen) {
+        UpdateScreen(
+            updateInfo = uiState.updateInfo,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            onDismissLater = { viewModel.dismissOptionalUpdate() },
+        )
+        return
     }
 
     // Show First Launch Permission Screen if Android 13+ and not shown yet and permission not granted
@@ -433,12 +456,16 @@ fun MaidaanLiveApp(
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                             onToggleReminder = { viewModel.toggleReminder(it) },
                             onSeeAllLive = { viewModel.selectTab(MainTab.LIVE) },
+                            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                            onRefresh = { viewModel.refreshAll() },
                         )
                         MainTab.LIVE -> LiveScreen(
                             uiState = uiState,
                             onWatchStream = { viewModel.openStream(it) },
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                             onToggleReminder = { viewModel.toggleReminder(it) },
+                            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                            onRefresh = { viewModel.refreshAll() },
                         )
                         MainTab.FAVORITES -> FavoritesScreen(
                             uiState = uiState,
@@ -468,7 +495,6 @@ fun MaidaanLiveApp(
             }
         }
 
-        // Popup Banner Overlay on Main App
         if (activePopup != null) {
             Box(
                 modifier = Modifier
@@ -530,7 +556,7 @@ fun FirstLaunchPermissionScreen(
             ) {
                 Icon(
                     imageVector = Icons.Filled.NotificationsActive,
-                    contentDescription = null,
+                    contentDescription = "Notification alert icon",
                     tint = AmberGold,
                     modifier = Modifier.size(42.dp),
                 )
@@ -539,7 +565,7 @@ fun FirstLaunchPermissionScreen(
             Spacer(Modifier.height(24.dp))
 
             Text(
-                text = "Notification Allow Karein",
+                text = "Allow Notifications",
                 style = MaterialTheme.typography.headlineLarge,
                 color = TextPrimary,
                 textAlign = TextAlign.Center,
@@ -548,7 +574,7 @@ fun FirstLaunchPermissionScreen(
             Spacer(Modifier.height(12.dp))
 
             Text(
-                text = "Live match notification screen par popup (heads-up) + sound + vibration ke saath aane ke liye Allow dabayein.",
+                text = "Allow notifications to receive instant live match alerts with heads-up popups, sound, and vibration.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
@@ -569,7 +595,7 @@ fun FirstLaunchPermissionScreen(
                     .testTag("first_launch_allow_button"),
             ) {
                 Text(
-                    text = "Allow Karein",
+                    text = "Allow",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 )
             }
@@ -581,7 +607,7 @@ fun FirstLaunchPermissionScreen(
                 modifier = Modifier.testTag("first_launch_skip_button"),
             ) {
                 Text(
-                    text = "Baad Me / Skip",
+                    text = "Not Now",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )

@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
@@ -21,10 +24,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -35,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.ConnectionState
 import com.example.ui.MaidaanUiState
-import com.example.ui.components.HindiEmptyStateCard
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.CardSurface
@@ -99,7 +105,7 @@ fun NotificationsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Suchnayein • Alerts",
+                                text = "Alerts",
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Surface(
@@ -126,7 +132,11 @@ fun NotificationsScreen(
                         }
                         val unread = uiState.unreadNotificationCount
                         Text(
-                            text = if (unread > 0) "$unread nayi update" else "Sabhi updates padh li gayi hain",
+                            text = when {
+                                unread == 1 -> "1 unread update"
+                                unread > 1 -> "$unread unread updates"
+                                else -> "All caught up"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                         )
@@ -138,7 +148,9 @@ fun NotificationsScreen(
                             color = ElevatedSurface,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, BorderHairline),
-                            modifier = Modifier.testTag("mark_all_read_button"),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("mark_all_read_button"),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -179,12 +191,12 @@ fun NotificationsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = "🔔 Notification Allow Karein",
+                                text = "Allow Notifications",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                             )
                             Text(
-                                text = "Live match popup alerts aur sound ke liye notification permission zaroori hai.",
+                                text = "Enable notifications to receive instant live match heads-up popups with sound and vibration.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary,
                             )
@@ -202,20 +214,15 @@ fun NotificationsScreen(
                                         .weight(1f)
                                         .testTag("alerts_re_request_button"),
                                 ) {
-                                    Text("Allow Karein")
+                                    Text("Allow")
                                 }
                                 OutlinedButton(
-                                    onClick = {
-                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                    },
+                                    onClick = { openNotificationSettings(context) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("alerts_settings_button"),
                                 ) {
-                                    Text("Settings Kholein", color = AmberGold)
+                                    Text("Open Settings", color = AmberGold)
                                 }
                             }
                         }
@@ -223,7 +230,6 @@ fun NotificationsScreen(
                 }
             }
 
-            // Test Popup Debug Action Button
             item(key = "test_popup_debug_action") {
                 Surface(
                     onClick = onTestPopupClick,
@@ -246,18 +252,22 @@ fun NotificationsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Test Popup & Sound (Debug)",
+                                text = "Test Popup & Sound",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                             )
                             Text(
-                                text = "Latest notification popup aur sound test karein",
+                                text = "Replay the latest alert popup, sound, and vibration",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary,
                             )
                         }
                     }
                 }
+            }
+
+            item(key = "xiaomi_help_section") {
+                XiaomiReliabilityHelpCard(context = context)
             }
 
             when {
@@ -276,10 +286,10 @@ fun NotificationsScreen(
 
                 uiState.notifications.isEmpty() -> {
                     item(key = "notif_empty") {
-                        HindiEmptyStateCard(
+                        EmptyStateCard(
                             icon = Icons.Filled.NotificationsOff,
-                            title = "Abhi koi notification nahi hai",
-                            subtitle = "Match shuru hone par ya koi zaroori update aane par yahin alert dikhega.",
+                            title = "No notifications yet",
+                            subtitle = "Alerts will appear here whenever a match goes live or a new update is posted.",
                         )
                     }
                 }
@@ -368,4 +378,137 @@ fun NotificationsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun XiaomiReliabilityHelpCard(context: Context) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("xiaomi_help_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(1.dp, BorderHairline),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.BatteryChargingFull,
+                    contentDescription = null,
+                    tint = AmberGold,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Background Alerts Help (Xiaomi / Redmi / MIUI)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                )
+            }
+
+            Text(
+                text = "To receive live match alerts reliably when the app is closed:\n" +
+                    "1. Allow Notifications (Pop-up, Sound, and Vibration ON)\n" +
+                    "2. Enable Autostart in App Info\n" +
+                    "3. Set Battery Saver to \"No restrictions\"\n" +
+                    "4. Lock Maidaan Live in the Recents screen",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { openNotificationSettings(context) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("help_notif_settings_button"),
+                ) {
+                    Text("Notifications", color = EmeraldPrimary)
+                }
+                OutlinedButton(
+                    onClick = { openAutostartSettings(context) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("help_autostart_button"),
+                ) {
+                    Text("Autostart", color = AmberGold)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { openBatterySettings(context) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("help_battery_button"),
+                ) {
+                    Text("Battery", color = EmeraldPrimary)
+                }
+                OutlinedButton(
+                    onClick = { openAppDetailsSettings(context) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("help_app_info_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(" App Info", color = TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+        .onFailure { openAppDetailsSettings(context) }
+}
+
+private fun openAutostartSettings(context: Context) {
+    val miuiIntent = Intent().apply {
+        component = ComponentName(
+            "com.miui.securitycenter",
+            "com.miui.permcenter.autostart.AutoStartManagementActivity"
+        )
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(miuiIntent) }
+        .onFailure { openAppDetailsSettings(context) }
+}
+
+private fun openBatterySettings(context: Context) {
+    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+        .onFailure { openAppDetailsSettings(context) }
+}
+
+private fun openAppDetailsSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
 }

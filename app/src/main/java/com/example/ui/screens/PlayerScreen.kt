@@ -68,6 +68,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,6 +78,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,11 +88,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,14 +110,17 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.data.ChatMessage
+import com.example.data.StreamHeaders
 import com.example.data.StreamItem
 import com.example.ui.components.LivePulseBadge
+import com.example.ui.components.SmartThumbnailImage
 import com.example.ui.components.UpcomingBadge
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BorderHairline
@@ -127,7 +135,12 @@ import com.example.ui.theme.PitchSurface
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Locale
+
+const val DEFAULT_BROWSER_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
 
 private data class VideoQualityOption(
     val id: String,
@@ -148,6 +161,88 @@ fun sanitizeAndValidateHlsUrl(rawUrl: String): String? {
     if (!hasValidScheme) return null
     if (!lower.contains("m3u8")) return null
     return cleaned
+}
+
+fun buildHlsRequestHeaders(headers: StreamHeaders): Map<String, String> {
+    val map = linkedMapOf<String, String>()
+    if (headers.referer.isNotBlank()) {
+        map["Referer"] = headers.referer.trim()
+    }
+    if (headers.origin.isNotBlank()) {
+        map["Origin"] = headers.origin.trim()
+    }
+    return map
+}
+
+fun effectiveUserAgent(headers: StreamHeaders): String {
+    return headers.userAgent.trim().ifBlank { DEFAULT_BROWSER_USER_AGENT }
+}
+
+fun classifyHttpStatusError(statusCode: Int): String {
+    return when (statusCode) {
+        401 -> "Unauthorized stream access (HTTP 401). Try Server 2 or check link."
+        403 -> "Stream link expired or blocked (HTTP 403). Try Server 2 or tap Retry."
+        404 -> "Stream not found (HTTP 404). Try Server 2 or check link."
+        410 -> "Stream link has expired (HTTP 410). Try Server 2."
+        in 500..599 -> "Streaming server error (HTTP $statusCode). Please retry or switch servers."
+        else -> "Unable to load stream (HTTP $statusCode). Please retry or switch servers."
+    }
+}
+
+@OptIn(UnstableApi::class)
+fun classifyPlaybackError(error: PlaybackException?, hasValidUrl: Boolean): String {
+    if (!hasValidUrl) {
+        return "Invalid or empty stream URL. Please check the HLS (.m3u8) link."
+    }
+    if (error == null) {
+        return "Unable to play this video. Please check the link or try Server 2."
+    }
+
+    val cause = error.cause
+    if (cause is HttpDataSource.InvalidResponseCodeException) {
+        return classifyHttpStatusError(cause.responseCode)
+    }
+    if (cause is SocketTimeoutException || cause?.cause is SocketTimeoutException) {
+        return "Connection timed out. Please check your internet and tap Retry."
+    }
+    if (cause is UnknownHostException || cause?.cause is UnknownHostException) {
+        return "No internet connection or unreachable server. Check your network and retry."
+    }
+
+    return when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
+            val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0
+            if (code > 0) classifyHttpStatusError(code)
+            else "Stream server blocked or rejected the request. Try Server 2."
+        }
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            "Connection timed out. Please check your internet and tap Retry."
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+            "Network error. Please check your internet connection and tap Retry."
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+            "Unsupported stream format or invalid HLS playlist. Try Server 2."
+        PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
+            "HTTP stream blocked by network policy. Please try an HTTPS link."
+        else -> "Playback failed (${error.errorCodeName}). Tap Retry or switch to Server 2."
+    }
+}
+
+private fun formatDurationMs(ms: Long): String {
+    if (ms <= 0L) return "0:00"
+    val totalSeconds = ms / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -191,6 +286,13 @@ fun PlayerScreen(
         }
     }
 
+    val currentHeaders = remember(stream, activeServer, validServer1, validServer2) {
+        when (activeServer) {
+            2 -> if (validServer2.isNotBlank()) stream.server2Headers else stream.server1Headers
+            else -> if (validServer1.isNotBlank()) stream.server1Headers else stream.server2Headers
+        }
+    }
+
     val hasValidUrl = sanitizeAndValidateHlsUrl(currentStreamUrl) != null
 
     var isFullscreenRequested by rememberSaveable { mutableStateOf(false) }
@@ -201,7 +303,15 @@ fun PlayerScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
     var isMuted by rememberSaveable { mutableStateOf(false) }
+    var isVodSeekable by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isUserSeeking by remember { mutableStateOf(false) }
+    var seekSliderPositionMs by remember { mutableLongStateOf(0L) }
+
     var hasPlaybackError by remember { mutableStateOf(false) }
+    var lastPlaybackError by remember { mutableStateOf<PlaybackException?>(null) }
+    var errorMessageText by remember { mutableStateOf("Unable to play video. Check link or try Server 2.") }
     var isRetrying by remember { mutableStateOf(false) }
     var retryAttemptOnServer by remember { mutableIntStateOf(0) }
     var hasAutoSwitchedToServer2 by remember { mutableStateOf(false) }
@@ -253,32 +363,36 @@ fun PlayerScreen(
         }
     }
 
-    val httpDataSourceFactory = remember {
+    val defaultDataSourceFactory = remember {
         DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            .setUserAgent(DEFAULT_BROWSER_USER_AGENT)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
     }
 
-    // Initialize ExoPlayer
-    val exoPlayer = remember(context, httpDataSourceFactory) {
+    val exoPlayer = remember(context, defaultDataSourceFactory) {
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
             .build()
     }
 
-    // Listen to ExoPlayer events & track changes
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     hasPlaybackError = false
+                    lastPlaybackError = null
                     isRetrying = false
                     retryAttemptOnServer = 0
                     hasAutoSwitchedToServer2 = false
                     hasReturnedToServer1 = false
+                    val dur = exoPlayer.duration
+                    isVodSeekable = exoPlayer.isCurrentMediaItemSeekable &&
+                        !exoPlayer.isCurrentMediaItemLive &&
+                        dur > 0L && dur != C.TIME_UNSET
+                    durationMs = if (dur > 0L && dur != C.TIME_UNSET) dur else 0L
                 }
             }
 
@@ -288,6 +402,7 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
+                lastPlaybackError = error
                 pendingErrorToken++
             }
 
@@ -302,12 +417,25 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-retry same server up to 2 times -> auto-switch to Server 2 (and retry) -> return to Server 1 -> show error
+    // Periodically update VOD playback position for seek slider
+    LaunchedEffect(exoPlayer, isPlaying, isVodSeekable, isUserSeeking) {
+        while (isVodSeekable && !isUserSeeking) {
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration
+            if (dur > 0L && dur != C.TIME_UNSET) {
+                durationMs = dur
+            }
+            delay(500L)
+        }
+    }
+
+    // Auto-retry same server with exponential backoff -> auto-switch Server 2 -> fallback Server 1 -> error
     LaunchedEffect(pendingErrorToken) {
         if (pendingErrorToken == 0) return@LaunchedEffect
         if (!hasValidUrl) {
             isRetrying = false
             isBuffering = false
+            errorMessageText = classifyPlaybackError(lastPlaybackError, hasValidUrl = false)
             hasPlaybackError = true
             return@LaunchedEffect
         }
@@ -316,7 +444,8 @@ fun PlayerScreen(
             isRetrying = true
             isBuffering = true
             hasPlaybackError = false
-            delay(1_500L)
+            val backoffMs = if (retryAttemptOnServer == 0) 1_000L else 2_500L
+            delay(backoffMs)
             retryAttemptOnServer += 1
             retryNonce += 1
         } else if (activeServer == 1 && validServer2.isNotBlank() && !hasAutoSwitchedToServer2) {
@@ -334,32 +463,45 @@ fun PlayerScreen(
             hasPlaybackError = false
             delay(1_000L)
             hasReturnedToServer1 = true
-            retryAttemptOnServer = 2 // Final attempt on Server 1 before showing error
+            retryAttemptOnServer = 2
             activeServer = 1
             retryNonce += 1
         } else {
             isRetrying = false
             isBuffering = false
+            errorMessageText = classifyPlaybackError(lastPlaybackError, hasValidUrl = true)
             hasPlaybackError = true
         }
     }
 
-    // Load media item via explicit HlsMediaSource when URL or retry changes
-    LaunchedEffect(currentStreamUrl, retryNonce, hasValidUrl) {
+    // Build per-server DataSource with custom headers applied to manifest, segments, and keys
+    LaunchedEffect(currentStreamUrl, currentHeaders, retryNonce, hasValidUrl) {
         if (!hasValidUrl) {
             isBuffering = false
             isRetrying = false
+            errorMessageText = classifyPlaybackError(null, hasValidUrl = false)
             hasPlaybackError = true
             exoPlayer.stop()
             return@LaunchedEffect
         }
         hasPlaybackError = false
         isBuffering = true
+        isVodSeekable = false
+        positionMs = 0L
+        durationMs = 0L
+
+        val perServerFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(effectiveUserAgent(currentHeaders))
+            .setDefaultRequestProperties(buildHlsRequestHeaders(currentHeaders))
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
+            .setAllowCrossProtocolRedirects(true)
+
         val mediaItem = MediaItem.Builder()
             .setUri(currentStreamUrl)
             .setMimeType(MimeTypes.APPLICATION_M3U8)
             .build()
-        val hlsMediaSource = HlsMediaSource.Factory(httpDataSourceFactory)
+        val hlsMediaSource = HlsMediaSource.Factory(perServerFactory)
             .setAllowChunklessPreparation(true)
             .createMediaSource(mediaItem)
         exoPlayer.setMediaSource(hlsMediaSource)
@@ -367,14 +509,12 @@ fun PlayerScreen(
         exoPlayer.playWhenReady = true
     }
 
-    // Sync mute state
     LaunchedEffect(isMuted) {
         exoPlayer.volume = if (isMuted) 0f else 1f
     }
 
-    // Auto-hide controls after 4 seconds while playing
-    LaunchedEffect(controlsVisible, isPlaying, hasPlaybackError, showQualityMenu) {
-        if (controlsVisible && isPlaying && !hasPlaybackError && !showQualityMenu) {
+    LaunchedEffect(controlsVisible, isPlaying, hasPlaybackError, showQualityMenu, isUserSeeking) {
+        if (controlsVisible && isPlaying && !hasPlaybackError && !showQualityMenu && !isUserSeeking) {
             delay(4_000L)
             controlsVisible = false
         }
@@ -424,7 +564,6 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Buffering / retrying indicator
             if ((isBuffering || isRetrying) && !hasPlaybackError) {
                 Box(
                     modifier = Modifier
@@ -439,9 +578,9 @@ fun PlayerScreen(
                         CircularProgressIndicator(color = EmeraldPrimary)
                         Text(
                             text = if (isRetrying) {
-                                "Server $activeServer se dobara connect ho raha hai..."
+                                "Reconnecting to Server $activeServer..."
                             } else {
-                                "Stream load ho raha hai..."
+                                "Loading stream..."
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
@@ -450,12 +589,11 @@ fun PlayerScreen(
                 }
             }
 
-            // Error Overlay shown ONLY after auto-retries fail
             if (hasPlaybackError) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(ObsidianBg.copy(alpha = 0.90f))
+                        .background(ObsidianBg.copy(alpha = 0.92f))
                         .padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -465,14 +603,15 @@ fun PlayerScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ErrorOutline,
-                            contentDescription = null,
+                            contentDescription = "Playback error",
                             tint = LiveCrimson,
                             modifier = Modifier.size(34.dp),
                         )
                         Text(
-                            text = "Video chal nahi raha. Link check karein ya Server 2 try karein.",
+                            text = errorMessageText,
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
+                            textAlign = TextAlign.Center,
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -526,7 +665,6 @@ fun PlayerScreen(
                 }
             }
 
-            // Custom Controls Overlay
             androidx.compose.animation.AnimatedVisibility(
                 visible = controlsVisible,
                 enter = fadeIn(),
@@ -541,7 +679,7 @@ fun PlayerScreen(
                                 listOf(
                                     Color.Black.copy(alpha = 0.72f),
                                     Color.Black.copy(alpha = 0.18f),
-                                    Color.Black.copy(alpha = 0.80f),
+                                    Color.Black.copy(alpha = 0.85f),
                                 )
                             )
                         ),
@@ -571,7 +709,7 @@ fun PlayerScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Peeche jayein",
+                                    contentDescription = "Back",
                                     tint = Color.White,
                                 )
                             }
@@ -623,7 +761,7 @@ fun PlayerScreen(
                     }
 
                     // Center Play / Pause
-                    if (!isBuffering && !hasPlaybackError) {
+                    if (!isBuffering && !isRetrying && !hasPlaybackError) {
                         Surface(
                             onClick = {
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -639,7 +777,7 @@ fun PlayerScreen(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause karein" else "Play karein",
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
                                     tint = Color.White,
                                     modifier = Modifier.size(32.dp),
                                 )
@@ -647,108 +785,131 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Bottom Controls Row
-                    Row(
+                    // Bottom Controls Column (optional VOD seek bar + controls row)
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { isMuted = !isMuted },
-                                modifier = Modifier.testTag("player_mute_button"),
+                        if (isVodSeekable && durationMs > 0L) {
+                            val displayPos = if (isUserSeeking) seekSliderPositionMs else positionMs
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = if (isMuted) {
-                                        Icons.AutoMirrored.Filled.VolumeOff
-                                    } else {
-                                        Icons.AutoMirrored.Filled.VolumeUp
-                                    },
-                                    contentDescription = if (isMuted) "Unmute karein" else "Mute karein",
-                                    tint = Color.White,
+                                Text(
+                                    text = formatDurationMs(displayPos),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
                                 )
-                            }
-
-                            if (stream.isLive) {
-                                Surface(
-                                    color = EmeraldDark.copy(alpha = 0.85f),
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
-                                    Text(
-                                        text = "LIVE STREAM",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = EmeraldGlow,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
+                                Slider(
+                                    value = displayPos.toFloat().coerceIn(0f, durationMs.toFloat()),
+                                    onValueChange = { newValue ->
+                                        isUserSeeking = true
+                                        seekSliderPositionMs = newValue.toLong()
+                                    },
+                                    onValueChangeFinished = {
+                                        exoPlayer.seekTo(seekSliderPositionMs)
+                                        positionMs = seekSliderPositionMs
+                                        isUserSeeking = false
+                                    },
+                                    valueRange = 0f..durationMs.toFloat(),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = EmeraldGlow,
+                                        activeTrackColor = EmeraldPrimary,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.35f),
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("player_vod_seekbar"),
+                                )
+                                Text(
+                                    text = formatDurationMs(durationMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                )
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (qualityOptions.isNotEmpty()) {
-                                Box {
-                                    val activeLabel = qualityOptions
-                                        .firstOrNull { it.id == selectedQualityId }?.label ?: "Auto"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { isMuted = !isMuted },
+                                    modifier = Modifier.testTag("player_mute_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMuted) {
+                                            Icons.AutoMirrored.Filled.VolumeOff
+                                        } else {
+                                            Icons.AutoMirrored.Filled.VolumeUp
+                                        },
+                                        contentDescription = if (isMuted) "Unmute" else "Mute",
+                                        tint = Color.White,
+                                    )
+                                }
+
+                                if (stream.isLive && !isVodSeekable) {
                                     Surface(
-                                        onClick = { showQualityMenu = true },
-                                        color = ObsidianBg.copy(alpha = 0.75f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, BorderHairline),
-                                        modifier = Modifier.testTag("player_quality_button"),
+                                        color = EmeraldDark.copy(alpha = 0.85f),
+                                        shape = RoundedCornerShape(6.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Tune,
-                                                contentDescription = "Quality chunein",
-                                                tint = EmeraldGlow,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Text(
-                                                text = activeLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = Color.White,
-                                            )
-                                        }
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = showQualityMenu,
-                                        onDismissRequest = { showQualityMenu = false },
-                                        containerColor = CardSurface,
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Auto (Best)", color = TextPrimary) },
-                                            trailingIcon = if (selectedQualityId == "auto") {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = EmeraldPrimary,
-                                                    )
-                                                }
-                                            } else null,
-                                            onClick = {
-                                                selectedQualityId = "auto"
-                                                exoPlayer.trackSelectionParameters =
-                                                    exoPlayer.trackSelectionParameters
-                                                        .buildUpon()
-                                                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                                        .build()
-                                                showQualityMenu = false
-                                            },
+                                        Text(
+                                            text = "LIVE STREAM",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldGlow,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         )
+                                    }
+                                }
+                            }
 
-                                        qualityOptions.forEach { opt ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (qualityOptions.isNotEmpty()) {
+                                    Box {
+                                        val activeLabel = qualityOptions
+                                            .firstOrNull { it.id == selectedQualityId }?.label ?: "Auto"
+                                        Surface(
+                                            onClick = { showQualityMenu = true },
+                                            color = ObsidianBg.copy(alpha = 0.75f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, BorderHairline),
+                                            modifier = Modifier.testTag("player_quality_button"),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Tune,
+                                                    contentDescription = "Select video quality",
+                                                    tint = EmeraldGlow,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = activeLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color.White,
+                                                )
+                                            }
+                                        }
+
+                                        DropdownMenu(
+                                            expanded = showQualityMenu,
+                                            onDismissRequest = { showQualityMenu = false },
+                                            containerColor = CardSurface,
+                                        ) {
                                             DropdownMenuItem(
-                                                text = { Text(opt.label, color = TextPrimary) },
-                                                trailingIcon = if (selectedQualityId == opt.id) {
+                                                text = { Text("Auto (Best)", color = TextPrimary) },
+                                                trailingIcon = if (selectedQualityId == "auto") {
                                                     {
                                                         Icon(
                                                             imageVector = Icons.Filled.Check,
@@ -758,42 +919,66 @@ fun PlayerScreen(
                                                     }
                                                 } else null,
                                                 onClick = {
-                                                    val group = exoPlayer.currentTracks.groups
-                                                        .getOrNull(opt.groupIndex)
-                                                    if (group != null) {
-                                                        selectedQualityId = opt.id
-                                                        exoPlayer.trackSelectionParameters =
-                                                            exoPlayer.trackSelectionParameters
-                                                                .buildUpon()
-                                                                .setOverrideForType(
-                                                                    TrackSelectionOverride(
-                                                                        group.mediaTrackGroup,
-                                                                        opt.trackIndex,
-                                                                    )
-                                                                )
-                                                                .build()
-                                                    }
+                                                    selectedQualityId = "auto"
+                                                    exoPlayer.trackSelectionParameters =
+                                                        exoPlayer.trackSelectionParameters
+                                                            .buildUpon()
+                                                            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                                            .build()
                                                     showQualityMenu = false
                                                 },
                                             )
+
+                                            qualityOptions.forEach { opt ->
+                                                DropdownMenuItem(
+                                                    text = { Text(opt.label, color = TextPrimary) },
+                                                    trailingIcon = if (selectedQualityId == opt.id) {
+                                                        {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Check,
+                                                                contentDescription = null,
+                                                                tint = EmeraldPrimary,
+                                                            )
+                                                        }
+                                                    } else null,
+                                                    onClick = {
+                                                        val group = exoPlayer.currentTracks.groups
+                                                            .getOrNull(opt.groupIndex)
+                                                        if (group != null) {
+                                                            selectedQualityId = opt.id
+                                                            exoPlayer.trackSelectionParameters =
+                                                                exoPlayer.trackSelectionParameters
+                                                                    .buildUpon()
+                                                                    .setOverrideForType(
+                                                                        TrackSelectionOverride(
+                                                                            group.mediaTrackGroup,
+                                                                            opt.trackIndex,
+                                                                        )
+                                                                    )
+                                                                    .build()
+                                                        }
+                                                        showQualityMenu = false
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            IconButton(
-                                onClick = { isFullscreenRequested = !isFullscreenRequested },
-                                modifier = Modifier.testTag("player_fullscreen_button"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isFullscreen) {
-                                        Icons.Filled.FullscreenExit
-                                    } else {
-                                        Icons.Filled.Fullscreen
-                                    },
-                                    contentDescription = if (isFullscreen) "Fullscreen band karein" else "Fullscreen karein",
-                                    tint = Color.White,
-                                )
+                                IconButton(
+                                    onClick = { isFullscreenRequested = !isFullscreenRequested },
+                                    modifier = Modifier.testTag("player_fullscreen_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFullscreen) {
+                                            Icons.Filled.FullscreenExit
+                                        } else {
+                                            Icons.Filled.Fullscreen
+                                        },
+                                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                                        tint = Color.White,
+                                    )
+                                }
                             }
                         }
                     }
@@ -819,8 +1004,20 @@ fun PlayerScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            SmartThumbnailImage(
+                                imageSource = stream.thumbnailUrl,
+                                contentDescription = stream.title,
+                                contentScale = ContentScale.Crop,
+                                targetWidthPx = 240,
+                                targetHeightPx = 135,
+                                modifier = Modifier
+                                    .size(width = 76.dp, height = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .testTag("player_header_thumbnail"),
+                            )
+
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -835,12 +1032,14 @@ fun PlayerScreen(
                                             text = stream.category,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = EmeraldGlow,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                                 Text(
                                     text = stream.title,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = TextPrimary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -854,7 +1053,7 @@ fun PlayerScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                        contentDescription = "Favorite toggle",
+                                        contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
                                         tint = if (isFavorite) LiveCrimson else TextSecondary,
                                     )
                                 }
@@ -864,7 +1063,7 @@ fun PlayerScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (isReminderSet) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                        contentDescription = "Reminder toggle",
+                                        contentDescription = if (isReminderSet) "Remove reminder" else "Set match reminder",
                                         tint = if (isReminderSet) AmberGold else TextSecondary,
                                     )
                                 }
@@ -985,21 +1184,21 @@ fun PlayerScreen(
             textContentColor = TextSecondary,
             title = {
                 Text(
-                    text = "Chat ke liye Naam Daalein",
+                    text = "Set Display Name",
                     style = MaterialTheme.typography.titleLarge,
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Koi login zaroori nahi — sirf apna display name daalein jo chat mein dikhega.",
+                        text = "No login required — enter the name that will appear in live chat.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedTextField(
                         value = nameDraft,
                         onValueChange = { if (it.length <= 24) nameDraft = it },
                         singleLine = true,
-                        placeholder = { Text("Jaise: Aarav, CricketFan") },
+                        placeholder = { Text("Example: Alex, CricketFan") },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = EmeraldPrimary,
                             unfocusedBorderColor = BorderHairline,
@@ -1033,7 +1232,7 @@ fun PlayerScreen(
                     ),
                     modifier = Modifier.testTag("guest_name_save_button"),
                 ) {
-                    Text("Save & Chalein")
+                    Text("Save & Continue")
                 }
             },
             dismissButton = {
@@ -1134,12 +1333,12 @@ private fun LiveChatSection(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Edit,
-                        contentDescription = "Naam badlein",
+                        contentDescription = "Change name",
                         tint = EmeraldGlow,
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = guestDisplayName.ifBlank { "Naam Set Karein" },
+                        text = guestDisplayName.ifBlank { "Set Name" },
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary,
                     )
@@ -1156,9 +1355,10 @@ private fun LiveChatSection(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Abhi koi chat message nahi hai — pehla message bhejein!",
+                    text = "No chat messages yet — send the first message!",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
+                    textAlign = TextAlign.Center,
                 )
             }
         } else {
@@ -1237,9 +1437,9 @@ private fun LiveChatSection(
                     placeholder = {
                         Text(
                             text = if (guestDisplayName.isBlank()) {
-                                "Message likhein (send par naam puchhenge)"
+                                "Write a message..."
                             } else {
-                                "Chat mein likhein..."
+                                "Message as $guestDisplayName..."
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1277,7 +1477,7 @@ private fun LiveChatSection(
                         } else {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Message bhejein",
+                                contentDescription = "Send message",
                                 tint = if (chatInput.trim().isNotEmpty()) ObsidianBg else TextSecondary,
                                 modifier = Modifier.size(20.dp),
                             )

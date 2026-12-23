@@ -10,6 +10,7 @@ import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
+import com.example.data.AppUpdateInfo
 import com.example.data.ChatMessage
 import com.example.data.ConnectionState
 import com.example.data.FirebaseProvider
@@ -23,6 +24,8 @@ import com.example.data.StreamsSnapshot
 import com.example.notifications.AlertsBackgroundManager
 import com.example.notifications.NotificationAlertHelper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,8 @@ data class MaidaanUiState(
     val streamsState: ConnectionState = ConnectionState.LOADING,
     val streamsError: String? = null,
     val settings: AppSettings = AppSettings(),
+    val updateInfo: AppUpdateInfo = AppUpdateInfo(),
+    val updateDismissedForSession: Boolean = false,
     val notifications: List<NotificationItem> = emptyList(),
     val notificationsState: ConnectionState = ConnectionState.LOADING,
     val favoriteIds: Set<String> = emptySet(),
@@ -56,6 +61,9 @@ data class MaidaanUiState(
     val activeStreamId: String? = null,
     val activePopupNotification: NotificationItem? = null,
     val isPushEnabled: Boolean = false,
+    val searchQuery: String = "",
+    val isRefreshing: Boolean = false,
+    val refreshFeedbackMessage: String? = null,
 ) {
     val liveStreams: List<StreamItem>
         get() = streams.filter { it.isLive }
@@ -81,11 +89,28 @@ private data class LocalStateBundle(
     val reminderIds: Set<String>,
     val readNotificationIds: Set<String>,
     val seenPopupIds: Set<String>,
+    val seenLiveAlertKeys: Set<String>,
     val permissionScreenShown: Boolean,
     val guestDisplayName: String,
+    val cachedUpdateInfo: AppUpdateInfo,
+)
+
+private data class UiInteractionBundle(
     val activeTab: MainTab,
     val activeStreamId: String?,
+    val activePopup: NotificationItem?,
     val isPushEnabled: Boolean,
+    val searchQuery: String,
+    val isRefreshing: Boolean,
+    val refreshFeedbackMessage: String?,
+    val updateDismissedForSession: Boolean,
+)
+
+private data class RemoteStateBundle(
+    val streamsSnap: StreamsSnapshot,
+    val settings: AppSettings,
+    val serverUpdateInfo: AppUpdateInfo?,
+    val notifSnap: NotificationsSnapshot,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -98,12 +123,21 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     private val activeTab = MutableStateFlow(MainTab.HOME)
     private val activeStreamId = MutableStateFlow<String?>(null)
     private val activePopup = MutableStateFlow<NotificationItem?>(null)
+    private val searchQuery = MutableStateFlow("")
+    private val isRefreshing = MutableStateFlow(false)
+    private val refreshFeedbackMessage = MutableStateFlow<String?>(null)
+    private val updateDismissedForSession = MutableStateFlow(false)
     private val chatSending = MutableStateFlow(false)
     private val chatError = MutableStateFlow<String?>(null)
 
+    private var refreshFeedbackJob: Job? = null
     private var isInitialNotificationsLoaded = false
     private var previousNotificationIds = setOf<String>()
     private var pendingInitialNotification: NotificationItem? = null
+
+    private var isInitialStreamsLoaded = false
+    private var previousLiveAlertKeys = setOf<String>()
+    private var lastSavedUpdateInfo: AppUpdateInfo? = null
 
     init {
         viewModelScope.launch {
@@ -121,11 +155,10 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         prefs.reminderIds,
         prefs.readNotificationIds,
         prefs.seenPopupIds,
+        prefs.seenLiveAlertKeys,
         prefs.permissionScreenShown,
         prefs.guestDisplayName,
-        activeTab,
-        activeStreamId,
-        OneSignalPushBridge.isPushEnabled,
+        prefs.cachedUpdateInfo,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         LocalStateBundle(
@@ -133,45 +166,102 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             reminderIds = values[1] as Set<String>,
             readNotificationIds = values[2] as Set<String>,
             seenPopupIds = values[3] as Set<String>,
-            permissionScreenShown = values[4] as Boolean,
-            guestDisplayName = values[5] as String,
-            activeTab = values[6] as MainTab,
-            activeStreamId = values[7] as String?,
-            isPushEnabled = values[8] as Boolean,
+            seenLiveAlertKeys = values[4] as Set<String>,
+            permissionScreenShown = values[5] as Boolean,
+            guestDisplayName = values[6] as String,
+            cachedUpdateInfo = values[7] as AppUpdateInfo,
+        )
+    }
+
+    private val uiInteractionFlow = combine(
+        activeTab,
+        activeStreamId,
+        activePopup,
+        OneSignalPushBridge.isPushEnabled,
+        searchQuery,
+        isRefreshing,
+        refreshFeedbackMessage,
+        updateDismissedForSession,
+    ) { values ->
+        UiInteractionBundle(
+            activeTab = values[0] as MainTab,
+            activeStreamId = values[1] as String?,
+            activePopup = values[2] as NotificationItem?,
+            isPushEnabled = values[3] as Boolean,
+            searchQuery = values[4] as String,
+            isRefreshing = values[5] as Boolean,
+            refreshFeedbackMessage = values[6] as String?,
+            updateDismissedForSession = values[7] as Boolean,
+        )
+    }
+
+    private val remoteBundleFlow = combine(
+        repository.observeStreams(),
+        repository.observeSettings(),
+        repository.observeUpdateInfo(),
+        repository.observeNotifications(),
+    ) { streamsSnap, settings, serverUpdateInfo, notifSnap ->
+        RemoteStateBundle(
+            streamsSnap = streamsSnap,
+            settings = settings,
+            serverUpdateInfo = serverUpdateInfo,
+            notifSnap = notifSnap,
         )
     }
 
     val uiState: StateFlow<MaidaanUiState> = combine(
-        repository.observeStreams(),
-        repository.observeSettings(),
-        repository.observeNotifications(),
+        remoteBundleFlow,
         localBundleFlow,
-        activePopup,
-    ) { streamsSnap: StreamsSnapshot,
-        settings: AppSettings,
-        notifSnap: NotificationsSnapshot,
+        uiInteractionFlow,
+    ) { remote: RemoteStateBundle,
         local: LocalStateBundle,
-        popup: NotificationItem? ->
+        ui: UiInteractionBundle ->
 
-        processNotificationsUpdate(notifSnap.notifications, local.seenPopupIds)
+        // Persist latest update metadata so forceUpdate remains respected offline
+        val serverUpdate = remote.serverUpdateInfo
+        if (serverUpdate != null && serverUpdate != lastSavedUpdateInfo) {
+            lastSavedUpdateInfo = serverUpdate
+            viewModelScope.launch {
+                prefs.saveCachedUpdateInfo(serverUpdate)
+            }
+        }
+
+        // Detect newly-live streams for instant heads-up + sound + system notification
+        processStreamsForLiveAlerts(
+            streamsSnap = remote.streamsSnap,
+            seenLiveAlertKeys = local.seenLiveAlertKeys,
+        )
+
+        // Detect new notification documents
+        processNotificationsUpdate(
+            notifications = remote.notifSnap.notifications,
+            seenPopupIds = local.seenPopupIds,
+        )
+
+        val effectiveUpdateInfo = serverUpdate ?: local.cachedUpdateInfo
 
         MaidaanUiState(
-            streams = streamsSnap.streams,
-            streamsState = streamsSnap.connectionState,
-            streamsError = streamsSnap.errorMessage,
-            settings = settings,
-            notifications = notifSnap.notifications,
-            notificationsState = notifSnap.connectionState,
+            streams = remote.streamsSnap.streams,
+            streamsState = remote.streamsSnap.connectionState,
+            streamsError = remote.streamsSnap.errorMessage,
+            settings = remote.settings,
+            updateInfo = effectiveUpdateInfo,
+            updateDismissedForSession = ui.updateDismissedForSession,
+            notifications = remote.notifSnap.notifications,
+            notificationsState = remote.notifSnap.connectionState,
             favoriteIds = local.favoriteIds,
             reminderIds = local.reminderIds,
             readNotificationIds = local.readNotificationIds,
             seenPopupIds = local.seenPopupIds,
             permissionScreenShown = local.permissionScreenShown,
             guestDisplayName = local.guestDisplayName,
-            activeTab = local.activeTab,
-            activeStreamId = local.activeStreamId,
-            activePopupNotification = popup,
-            isPushEnabled = local.isPushEnabled,
+            activeTab = ui.activeTab,
+            activeStreamId = ui.activeStreamId,
+            activePopupNotification = ui.activePopup,
+            isPushEnabled = ui.isPushEnabled,
+            searchQuery = ui.searchQuery,
+            isRefreshing = ui.isRefreshing,
+            refreshFeedbackMessage = ui.refreshFeedbackMessage,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -192,6 +282,41 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
 
     val isSendingChat: StateFlow<Boolean> = chatSending
     val chatErrorMessage: StateFlow<String?> = chatError
+
+    fun updateSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun dismissOptionalUpdate() {
+        updateDismissedForSession.value = true
+    }
+
+    fun refreshAll() {
+        if (isRefreshing.value) return
+        viewModelScope.launch {
+            isRefreshing.value = true
+            val result = repository.refreshAllFromServer()
+            result.onSuccess { bundle ->
+                bundle.updateInfo?.let { info ->
+                    lastSavedUpdateInfo = info
+                    prefs.saveCachedUpdateInfo(info)
+                }
+                showRefreshFeedback("Updated")
+            }.onFailure {
+                showRefreshFeedback("Offline — showing cached data")
+            }
+            isRefreshing.value = false
+        }
+    }
+
+    private fun showRefreshFeedback(message: String) {
+        refreshFeedbackJob?.cancel()
+        refreshFeedbackMessage.value = message
+        refreshFeedbackJob = viewModelScope.launch {
+            delay(2_500L)
+            refreshFeedbackMessage.value = null
+        }
+    }
 
     fun setPermissionScreenShown(shown: Boolean) {
         viewModelScope.launch {
@@ -215,12 +340,20 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         AlertsBackgroundManager.startIfPermitted(getApplication(), startForegroundService = true)
     }
 
-    fun openAlertsFromSystemNotification(notificationId: String?) {
-        closePlayer()
-        selectTab(MainTab.NOTIFICATIONS)
+    fun openFromSystemNotification(notificationId: String?, streamId: String?) {
         if (!notificationId.isNullOrBlank()) {
             markNotificationRead(notificationId)
         }
+        if (!streamId.isNullOrBlank()) {
+            openStream(streamId)
+        } else {
+            closePlayer()
+            selectTab(MainTab.NOTIFICATIONS)
+        }
+    }
+
+    fun openAlertsFromSystemNotification(notificationId: String?) {
+        openFromSystemNotification(notificationId = notificationId, streamId = null)
     }
 
     fun checkAndShowInitialNotificationPopup() {
@@ -229,6 +362,38 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         if (pending.id !in uiState.value.seenPopupIds) {
             triggerPopupAndSystemNotification(pending)
         }
+    }
+
+    private fun processStreamsForLiveAlerts(
+        streamsSnap: StreamsSnapshot,
+        seenLiveAlertKeys: Set<String>,
+    ) {
+        if (streamsSnap.connectionState != ConnectionState.CONNECTED) return
+
+        val liveStreams = streamsSnap.streams.filter { it.isLive }
+        val currentLiveKeys = liveStreams.map { it.liveAlertKey }.toSet()
+
+        if (!isInitialStreamsLoaded) {
+            isInitialStreamsLoaded = true
+            previousLiveAlertKeys = currentLiveKeys
+            if (currentLiveKeys.isNotEmpty()) {
+                viewModelScope.launch {
+                    prefs.recordLiveAlertKeys(currentLiveKeys)
+                }
+            }
+            return
+        }
+
+        val combinedSeen = previousLiveAlertKeys + seenLiveAlertKeys
+        val newlyLive = NotificationAlertHelper.selectNewLiveStreamAlerts(liveStreams, combinedSeen)
+        previousLiveAlertKeys = currentLiveKeys
+
+        val latestLive = newlyLive.firstOrNull() ?: return
+        viewModelScope.launch {
+            prefs.recordLiveAlertKeys(newlyLive.map { it.liveAlertKey })
+        }
+        val liveNotification = NotificationAlertHelper.buildLiveStreamNotificationItem(latestLive)
+        triggerPopupAndSystemNotification(liveNotification)
     }
 
     private fun processNotificationsUpdate(notifications: List<NotificationItem>, seenPopupIds: Set<String>) {
@@ -253,8 +418,6 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
                 pendingInitialNotification = recentUnseen
             }
 
-            // Seed background baseline for notifications other than pending recentUnseen so background
-            // service/worker won't duplicate historical notifications.
             val baselineItems = notifications.filter { it.id != recentUnseen?.id }
             val maxTime = baselineItems.maxOfOrNull { it.createdAtMillis } ?: 0L
             viewModelScope.launch {
@@ -285,9 +448,9 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         val latest = uiState.value.notifications.firstOrNull() ?: NotificationItem(
             id = "test_alert_replay",
             title = "Test Notification - Maidaan Live",
-            message = "Heads-Up Test - Android popup & sound replay verified successfully!",
+            message = "Heads-up popup, sound, and vibration replay verified.",
             createdAtMillis = System.currentTimeMillis(),
-            formattedTime = "Abhi",
+            formattedTime = "Just now",
             streamId = "",
             category = "general",
             isActive = true,
@@ -388,7 +551,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             prefs.saveGuestDisplayName(cleanName)
             val result = repository.sendChatMessage(streamId, cleanName, cleanMsg)
             result.onFailure { err ->
-                chatError.value = "Message nahi bhej paya: ${err.localizedMessage ?: "Kripya dobara koshish karein"}"
+                chatError.value = "Failed to send message: ${err.localizedMessage ?: "Please try again."}"
             }
             chatSending.value = false
         }

@@ -21,21 +21,36 @@ class AlertsPollWorker(
 
         return runCatching {
             val firestore = FirebaseProvider.getFirestore(applicationContext)
-            val snapshot = runCatching {
+
+            val notifSnapshot = runCatching {
                 firestore.collection("notifications").get(Source.SERVER).await()
             }.getOrElse {
                 firestore.collection("notifications").get().await()
             }
-
-            val parsed = snapshot.documents
+            val parsedNotifs = notifSnapshot.documents
                 .mapNotNull { doc -> runCatching { FirestoreParsers.parseNotification(doc) }.getOrNull() }
                 .sortedByDescending { it.createdAtMillis }
 
             NotificationAlertHelper.processBackgroundNotifications(
                 context = applicationContext,
-                items = parsed,
+                items = parsedNotifs,
                 isInitialListenerSnapshot = false,
             )
+
+            val streamsSnapshot = runCatching {
+                firestore.collection("streams").get(Source.SERVER).await()
+            }.getOrElse {
+                firestore.collection("streams").get().await()
+            }
+            val parsedStreams = streamsSnapshot.documents
+                .mapNotNull { doc -> runCatching { FirestoreParsers.parseStream(doc) }.getOrNull() }
+
+            NotificationAlertHelper.processBackgroundLiveStreams(
+                context = applicationContext,
+                streams = parsedStreams,
+                isInitialListenerSnapshot = false,
+            )
+
             Result.success()
         }.getOrElse {
             if (runAttemptCount < 2) Result.retry() else Result.success()

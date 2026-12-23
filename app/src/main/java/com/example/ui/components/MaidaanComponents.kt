@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsCricket
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Card
@@ -43,6 +47,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,12 +64,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.NotificationItem
@@ -83,6 +93,21 @@ import com.example.ui.theme.PitchSurface
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+private const val DEFAULT_IMAGE_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+
+private object Base64ImageCache {
+    private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 10L).toInt().coerceIn(2_048, 12_288)
+    private val cache = object : LruCache<Int, Bitmap>(maxKb) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
+    fun get(key: String): Bitmap? = cache.get(key.hashCode())
+    fun put(key: String, bitmap: Bitmap) {
+        cache.put(key.hashCode(), bitmap)
+    }
+}
+
 fun decodeDataImageBytes(source: String): ByteArray? {
     val trimmed = source.trim()
     if (!trimmed.startsWith("data:image", ignoreCase = true)) return null
@@ -91,10 +116,54 @@ fun decodeDataImageBytes(source: String): ByteArray? {
     val base64Payload = trimmed.substring(commaIdx + 1)
         .replace("\r", "")
         .replace("\n", "")
+        .replace(" ", "")
         .trim()
     if (base64Payload.isEmpty()) return null
     return runCatching {
         Base64.decode(base64Payload, Base64.DEFAULT).takeIf { it.isNotEmpty() }
+    }.getOrNull()
+}
+
+fun calculateInSampleSize(
+    rawWidth: Int,
+    rawHeight: Int,
+    reqWidth: Int,
+    reqHeight: Int,
+): Int {
+    if (rawWidth <= 0 || rawHeight <= 0) return 1
+    var inSampleSize = 1
+    if (rawHeight > reqHeight || rawWidth > reqWidth) {
+        val halfHeight = rawHeight / 2
+        val halfWidth = rawWidth / 2
+        while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+            inSampleSize *= 2
+        }
+    }
+    return inSampleSize.coerceAtLeast(1)
+}
+
+fun decodeDownsampledDataImage(
+    source: String,
+    reqWidth: Int = 1080,
+    reqHeight: Int = 608,
+): Bitmap? {
+    val cached = Base64ImageCache.get(source)
+    if (cached != null && !cached.isRecycled) return cached
+
+    val bytes = decodeDataImageBytes(source) ?: return null
+    return runCatching {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val sampleSize = calculateInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqWidth, reqHeight)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        if (bitmap != null) {
+            Base64ImageCache.put(source, bitmap)
+        }
+        bitmap
     }.getOrNull()
 }
 
@@ -104,17 +173,19 @@ fun SmartThumbnailImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    targetWidthPx: Int = 1080,
+    targetHeightPx: Int = 608,
 ) {
-    val trimmed = imageSource.trim()
+    val context = LocalContext.current
+    val trimmed = remember(imageSource) {
+        val s = imageSource.trim()
+        if (s.startsWith("//")) "https:$s" else s
+    }
     val isDataImage = trimmed.startsWith("data:image", ignoreCase = true)
 
     if (isDataImage) {
-        val decodedBitmap: ImageBitmap? = remember(trimmed) {
-            decodeDataImageBytes(trimmed)?.let { bytes ->
-                runCatching {
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                }.getOrNull()
-            }
+        val decodedBitmap: ImageBitmap? = remember(trimmed, targetWidthPx, targetHeightPx) {
+            decodeDownsampledDataImage(trimmed, targetWidthPx, targetHeightPx)?.asImageBitmap()
         }
         if (decodedBitmap != null) {
             Image(
@@ -132,8 +203,17 @@ fun SmartThumbnailImage(
             )
         }
     } else if (trimmed.isNotBlank()) {
+        val request = remember(context, trimmed) {
+            ImageRequest.Builder(context)
+                .data(trimmed)
+                .addHeader("User-Agent", DEFAULT_IMAGE_USER_AGENT)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .crossfade(true)
+                .build()
+        }
         AsyncImage(
-            model = trimmed,
+            model = request,
             contentDescription = contentDescription,
             placeholder = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
             fallback = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
@@ -181,7 +261,7 @@ fun MaidaanTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Maidaan Live Logo",
+                    contentDescription = "Maidaan Live logo",
                     tint = ObsidianBg,
                     modifier = Modifier.size(26.dp),
                 )
@@ -210,7 +290,7 @@ fun MaidaanTopBar(
                     }
                 }
                 Text(
-                    text = "Har Match Seedha • Live Sports",
+                    text = "Live Sports & Real-Time Scores",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )
@@ -224,7 +304,7 @@ fun MaidaanTopBar(
             Box(contentAlignment = Alignment.TopEnd) {
                 Icon(
                     imageVector = if (unreadCount > 0) Icons.Filled.Notifications else Icons.Outlined.Notifications,
-                    contentDescription = "Notifications kholein",
+                    contentDescription = "Open alerts",
                     tint = if (unreadCount > 0) AmberGold else TextPrimary,
                     modifier = Modifier.size(26.dp),
                 )
@@ -238,6 +318,97 @@ fun MaidaanTopBar(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun MatchSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "match_search",
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = {
+            Text(
+                text = "Search matches",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = "Search",
+                tint = EmeraldGlow,
+            )
+        },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.testTag("${testTagPrefix}_clear_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear search",
+                        tint = TextSecondary,
+                    )
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = EmeraldPrimary,
+            unfocusedBorderColor = BorderHairline,
+            focusedContainerColor = CardSurface,
+            unfocusedContainerColor = CardSurface,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_input"),
+    )
+}
+
+@Composable
+fun AnnouncementBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("home_announcement_banner"),
+        color = ElevatedSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Campaign,
+                contentDescription = "Announcement",
+                tint = AmberGold,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -305,7 +476,7 @@ fun UpcomingBadge(
                 modifier = Modifier.size(12.dp),
             )
             Text(
-                text = "AANE WALA",
+                text = "UPCOMING",
                 style = MaterialTheme.typography.labelSmall,
                 color = AmberGold,
             )
@@ -341,12 +512,12 @@ fun HeroBannerCard(
         ) {
             SmartThumbnailImage(
                 imageSource = settings.bannerUrl,
-                contentDescription = settings.bannerTitle.ifBlank { "Maidaan Live Featured Banner" },
+                contentDescription = settings.bannerTitle.ifBlank { "Maidaan Live featured banner" },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            if (settings.bannerTitle.isNotBlank() || settings.announcement.isNotBlank()) {
+            if (settings.bannerTitle.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -355,38 +526,23 @@ fun HeroBannerCard(
                                 colors = listOf(
                                     Color.Transparent,
                                     ObsidianBg.copy(alpha = 0.35f),
-                                    ObsidianBg.copy(alpha = 0.90f),
+                                    ObsidianBg.copy(alpha = 0.88f),
                                 )
                             )
                         )
                 )
 
-                Column(
+                Text(
+                    text = settings.bannerTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (settings.bannerTitle.isNotBlank()) {
-                        Text(
-                            text = settings.bannerTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (settings.announcement.isNotBlank()) {
-                        Text(
-                            text = settings.announcement,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                )
             }
         }
     }
@@ -509,7 +665,7 @@ fun MatchCard(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = "Stream chalayein",
+                            contentDescription = "Play stream",
                             tint = EmeraldGlow,
                             modifier = Modifier.size(30.dp),
                         )
@@ -582,8 +738,8 @@ fun MatchCard(
                 Column(modifier = Modifier.weight(1f)) {
                     val infoText = when {
                         stream.startTimeText.isNotBlank() -> stream.startTimeText
-                        stream.isLive -> "Abhi Stream Chal Rahi Hai"
-                        else -> "Jald Shuru Hoga"
+                        stream.isLive -> "Streaming now"
+                        else -> "Starting soon"
                     }
                     Text(
                         text = infoText,
@@ -601,7 +757,7 @@ fun MatchCard(
                     ) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (isFavorite) "Favorites se hatayein" else "Favorites mein save karein",
+                            contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
                             tint = favTint,
                             modifier = Modifier.size(22.dp),
                         )
@@ -613,7 +769,7 @@ fun MatchCard(
                     ) {
                         Icon(
                             imageVector = if (isReminderSet) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                            contentDescription = if (isReminderSet) "Reminder band karein" else "Match reminder lagayein",
+                            contentDescription = if (isReminderSet) "Remove reminder" else "Set match reminder",
                             tint = bellTint,
                             modifier = Modifier.size(22.dp),
                         )
@@ -628,7 +784,7 @@ fun MatchCard(
                             .clickable(onClick = onWatchClick),
                     ) {
                         Text(
-                            text = if (stream.isLive) "Dekhein" else "Details",
+                            text = if (stream.isLive) "Watch" else "Details",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (stream.isLive) ObsidianBg else TextPrimary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -704,7 +860,7 @@ fun NotificationPopupBanner(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Band karein",
+                    contentDescription = "Dismiss notification",
                     tint = TextSecondary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -714,7 +870,7 @@ fun NotificationPopupBanner(
 }
 
 @Composable
-fun HindiEmptyStateCard(
+fun EmptyStateCard(
     icon: ImageVector = Icons.Filled.SportsCricket,
     title: String,
     subtitle: String,
@@ -751,11 +907,13 @@ fun HindiEmptyStateCard(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
+                textAlign = TextAlign.Center,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
+                textAlign = TextAlign.Center,
             )
         }
     }

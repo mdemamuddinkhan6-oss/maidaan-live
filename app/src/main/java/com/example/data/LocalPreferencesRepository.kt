@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -21,9 +22,18 @@ class LocalPreferencesRepository(private val context: Context) {
         val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")
         val SEEN_POPUP_IDS = stringSetPreferencesKey("seen_popup_notification_ids")
         val SEEN_SYSTEM_NOTIF_IDS = stringSetPreferencesKey("seen_system_notification_ids")
+        val SEEN_LIVE_ALERT_KEYS = stringSetPreferencesKey("seen_live_stream_alert_keys")
         val LAST_ALERT_TIME_MS = longPreferencesKey("last_alert_time_ms")
         val PERMISSION_SCREEN_SHOWN = booleanPreferencesKey("permission_screen_shown")
         val GUEST_DISPLAY_NAME = stringPreferencesKey("guest_display_name")
+
+        // Cached settings/update so forceUpdate stays respected when offline
+        val UPDATE_IS_ACTIVE = booleanPreferencesKey("update_is_active")
+        val UPDATE_LATEST_CODE = intPreferencesKey("update_latest_version_code")
+        val UPDATE_LATEST_NAME = stringPreferencesKey("update_latest_version_name")
+        val UPDATE_APK_URL = stringPreferencesKey("update_apk_url")
+        val UPDATE_FORCE = booleanPreferencesKey("update_force")
+        val UPDATE_MESSAGE = stringPreferencesKey("update_message")
     }
 
     val favoriteIds: Flow<Set<String>> = context.maidaanDataStore.data.map { prefs ->
@@ -42,12 +52,51 @@ class LocalPreferencesRepository(private val context: Context) {
         prefs[Keys.SEEN_POPUP_IDS] ?: emptySet()
     }
 
+    val seenLiveAlertKeys: Flow<Set<String>> = context.maidaanDataStore.data.map { prefs ->
+        prefs[Keys.SEEN_LIVE_ALERT_KEYS] ?: emptySet()
+    }
+
     val permissionScreenShown: Flow<Boolean> = context.maidaanDataStore.data.map { prefs ->
         prefs[Keys.PERMISSION_SCREEN_SHOWN] ?: false
     }
 
     val guestDisplayName: Flow<String> = context.maidaanDataStore.data.map { prefs ->
         prefs[Keys.GUEST_DISPLAY_NAME].orEmpty()
+    }
+
+    val cachedUpdateInfo: Flow<AppUpdateInfo> = context.maidaanDataStore.data.map { prefs ->
+        AppUpdateInfo(
+            isActive = prefs[Keys.UPDATE_IS_ACTIVE] ?: false,
+            latestVersionCode = prefs[Keys.UPDATE_LATEST_CODE] ?: 0,
+            latestVersionName = prefs[Keys.UPDATE_LATEST_NAME].orEmpty(),
+            apkUrl = prefs[Keys.UPDATE_APK_URL].orEmpty(),
+            forceUpdate = prefs[Keys.UPDATE_FORCE] ?: false,
+            updateMessage = prefs[Keys.UPDATE_MESSAGE].orEmpty(),
+        )
+    }
+
+    suspend fun saveCachedUpdateInfo(info: AppUpdateInfo) {
+        context.maidaanDataStore.edit { prefs ->
+            prefs[Keys.UPDATE_IS_ACTIVE] = info.isActive
+            prefs[Keys.UPDATE_LATEST_CODE] = info.latestVersionCode
+            prefs[Keys.UPDATE_LATEST_NAME] = info.latestVersionName
+            prefs[Keys.UPDATE_APK_URL] = info.apkUrl
+            prefs[Keys.UPDATE_FORCE] = info.forceUpdate
+            prefs[Keys.UPDATE_MESSAGE] = info.updateMessage
+        }
+    }
+
+    suspend fun getSeenLiveAlertKeys(): Set<String> {
+        return context.maidaanDataStore.data.first()[Keys.SEEN_LIVE_ALERT_KEYS] ?: emptySet()
+    }
+
+    suspend fun recordLiveAlertKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        context.maidaanDataStore.edit { prefs ->
+            val current = prefs[Keys.SEEN_LIVE_ALERT_KEYS] ?: emptySet()
+            val updated = (current + keys.filter { it.isNotBlank() }).toList().takeLast(300).toSet()
+            prefs[Keys.SEEN_LIVE_ALERT_KEYS] = updated
+        }
     }
 
     suspend fun getSeenSystemNotificationIds(): Set<String> {
