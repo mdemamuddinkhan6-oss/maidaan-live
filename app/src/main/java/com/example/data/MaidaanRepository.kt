@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
@@ -57,17 +58,40 @@ class MaidaanRepository(private val firestore: FirebaseFirestore) {
     }
 
     fun observeSettings(): Flow<AppSettings> = callbackFlow {
-        val registration = firestore.collection("settings")
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    trySend(AppSettings())
-                    return@addSnapshotListener
-                }
-                val docs = snapshot?.documents.orEmpty()
-                val parsed = runCatching { FirestoreParsers.parseSettings(docs) }.getOrDefault(AppSettings())
-                trySend(parsed)
+        var settingsDocs = emptyList<DocumentSnapshot>()
+        var legacyBannerDocs = emptyList<DocumentSnapshot>()
+        var appConfigDocs = emptyList<DocumentSnapshot>()
+
+        fun emitMerged() {
+            val parsed = runCatching {
+                FirestoreParsers.parseSettings(settingsDocs, legacyBannerDocs, appConfigDocs)
+            }.getOrDefault(AppSettings())
+            trySend(parsed)
+        }
+
+        val settingsReg = firestore.collection("settings")
+            .addSnapshotListener { snapshot, _ ->
+                settingsDocs = snapshot?.documents.orEmpty()
+                emitMerged()
             }
-        awaitClose { registration.remove() }
+
+        val bannersReg = firestore.collection("banners")
+            .addSnapshotListener { snapshot, _ ->
+                legacyBannerDocs = snapshot?.documents.orEmpty()
+                emitMerged()
+            }
+
+        val appConfigReg = firestore.collection("appConfig")
+            .addSnapshotListener { snapshot, _ ->
+                appConfigDocs = snapshot?.documents.orEmpty()
+                emitMerged()
+            }
+
+        awaitClose {
+            settingsReg.remove()
+            bannersReg.remove()
+            appConfigReg.remove()
+        }
     }
 
     fun observeNotifications(): Flow<NotificationsSnapshot> = callbackFlow {

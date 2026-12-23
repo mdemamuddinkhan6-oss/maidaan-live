@@ -35,7 +35,9 @@ data class AppSettings(
     val bannerUrl: String = "",
     val bannerTitle: String = "",
     val announcement: String = "",
+    val bannerLinkUrl: String = "",
     val bannerStreamId: String = "",
+    val isBannerActive: Boolean = false,
 )
 
 data class NotificationItem(
@@ -85,16 +87,16 @@ object FirestoreParsers {
 
         val thumbnailUrl = firstNonBlankString(
             data,
-            "thumbnail", "image", "thumbnailUrl", "imageUrl", "poster", "cover", "banner"
+            "thumbnailUrl", "thumbnail", "image", "imageUrl", "poster", "cover", "banner"
         )
 
         val rawUrl1 = firstNonBlankString(
             data,
-            "streamUrl", "url", "m3u8", "server1Url", "server1", "hlsUrl", "link", "stream", "videoUrl", "backupM3u8Url"
+            "m3u8Url", "streamUrl", "url", "m3u8", "server1Url", "server1", "hlsUrl", "link", "stream", "videoUrl"
         )
         val rawUrl2 = firstNonBlankString(
             data,
-            "server2Url", "server2", "backupUrl", "altUrl", "mirrorUrl", "streamUrl2", "backupStream", "backupM3u8Url"
+            "backupM3u8Url", "server2Url", "server2", "backupUrl", "altUrl", "mirrorUrl", "streamUrl2", "backupStream"
         )
 
         val server1Url = if (rawUrl1.isNotBlank()) rawUrl1 else rawUrl2
@@ -193,12 +195,66 @@ object FirestoreParsers {
         )
     }
 
-    fun parseSettings(docs: List<DocumentSnapshot>): AppSettings {
-        if (docs.isEmpty()) return AppSettings()
+    fun parseSettings(
+        settingsDocs: List<DocumentSnapshot>,
+        legacyBannerDocs: List<DocumentSnapshot> = emptyList(),
+        appConfigDocs: List<DocumentSnapshot> = emptyList(),
+    ): AppSettings {
+        // 1. Primary: settings/banner document {imageUrl, title, linkUrl, isActive}
+        val bannerDoc = settingsDocs.firstOrNull { it.id.equals("banner", ignoreCase = true) }
+        if (bannerDoc != null && bannerDoc.exists()) {
+            val data = bannerDoc.data.orEmpty()
+            val imageUrl = firstNonBlankString(
+                data,
+                "imageUrl", "bannerUrl", "banner", "heroBanner", "bannerImage", "image", "poster"
+            )
+            val isActiveFlag = readBoolean(data, "isActive", "active", "enabled")
+            val isActive = (isActiveFlag ?: imageUrl.isNotBlank()) && imageUrl.isNotBlank()
+            val title = firstNonBlankString(data, "title", "bannerTitle", "headline", "heroTitle")
+            val linkUrl = firstNonBlankString(data, "linkUrl", "url", "bannerLink", "link")
+            val streamId = firstNonBlankString(data, "bannerStreamId", "streamId", "featuredStreamId")
+            val announcement = firstNonBlankString(data, "announcement", "subtitle", "description", "message")
+            return AppSettings(
+                bannerUrl = if (isActive) imageUrl else "",
+                bannerTitle = title,
+                announcement = announcement,
+                bannerLinkUrl = linkUrl,
+                bannerStreamId = streamId,
+                isBannerActive = isActive,
+            )
+        }
+
+        // 2. Legacy banners collection (any active banner with non-empty imageUrl)
+        val activeLegacyBanner = legacyBannerDocs.firstOrNull { doc ->
+            val data = doc.data ?: return@firstOrNull false
+            val active = readBoolean(data, "isActive", "active", "enabled") != false
+            val img = firstNonBlankString(data, "imageUrl", "bannerUrl", "banner", "image", "poster")
+            active && img.isNotBlank()
+        }
+        if (activeLegacyBanner != null) {
+            val data = activeLegacyBanner.data.orEmpty()
+            val imageUrl = firstNonBlankString(data, "imageUrl", "bannerUrl", "banner", "image", "poster")
+            val title = firstNonBlankString(data, "title", "bannerTitle", "headline")
+            val linkUrl = firstNonBlankString(data, "linkUrl", "url", "bannerLink", "link")
+            val streamId = firstNonBlankString(data, "bannerStreamId", "streamId", "featuredStreamId")
+            val announcement = firstNonBlankString(data, "announcement", "subtitle", "description")
+            return AppSettings(
+                bannerUrl = imageUrl,
+                bannerTitle = title,
+                announcement = announcement,
+                bannerLinkUrl = linkUrl,
+                bannerStreamId = streamId,
+                isBannerActive = imageUrl.isNotBlank(),
+            )
+        }
+
+        // 3. Fallback: remaining settings docs or appConfig docs
+        val combinedDocs = settingsDocs + appConfigDocs
+        if (combinedDocs.isEmpty()) return AppSettings()
         val merged = linkedMapOf<String, Any?>()
-        val sortedDocs = docs.sortedByDescending { doc ->
+        val sortedDocs = combinedDocs.sortedByDescending { doc ->
             when (doc.id.lowercase(Locale.ROOT)) {
-                "general", "app", "config", "settings", "home", "banner" -> 10
+                "general", "app", "appconfig", "config", "settings", "home" -> 10
                 else -> 1
             }
         }
@@ -211,8 +267,10 @@ object FirestoreParsers {
         }
         val bannerUrl = firstNonBlankString(
             merged,
-            "bannerUrl", "banner", "heroBanner", "bannerImage", "image", "imageUrl", "poster"
+            "bannerUrl", "imageUrl", "banner", "heroBanner", "bannerImage", "image", "poster"
         )
+        val activeFlag = readBoolean(merged, "isBannerActive", "bannerActive", "isActive", "active")
+        val isActive = (activeFlag ?: true) && bannerUrl.isNotBlank()
         val bannerTitle = firstNonBlankString(
             merged,
             "bannerTitle", "title", "headline", "heroTitle", "appName"
@@ -221,30 +279,31 @@ object FirestoreParsers {
             merged,
             "announcement", "notice", "marquee", "ticker", "message", "subtitle"
         )
+        val linkUrl = firstNonBlankString(merged, "linkUrl", "bannerLink", "url")
         val bannerStreamId = firstNonBlankString(
             merged,
             "bannerStreamId", "streamId", "featuredStreamId"
         )
         return AppSettings(
-            bannerUrl = bannerUrl,
+            bannerUrl = if (isActive) bannerUrl else "",
             bannerTitle = bannerTitle,
             announcement = announcement,
+            bannerLinkUrl = linkUrl,
             bannerStreamId = bannerStreamId,
+            isBannerActive = isActive,
         )
     }
 
     fun parseNotification(doc: DocumentSnapshot): NotificationItem? {
         val data = doc.data ?: return null
 
-        // Check active / inactive
         val activeFlag = readBoolean(data, "isActive", "active", "enabled")
         if (activeFlag == false) return null
 
-        // Check expiration
         val rawExpiry = data["expiresAt"] ?: data["expiresAtMs"] ?: data["expiry"]
         val expiryMillis = readTimestampMillis(rawExpiry)
         if (expiryMillis != null && expiryMillis > 0L && expiryMillis < System.currentTimeMillis()) {
-            return null // Expired
+            return null
         }
 
         val message = firstNonBlankString(
@@ -263,7 +322,6 @@ object FirestoreParsers {
         val rawTime = data["createdAt"] ?: data["createdAtMs"] ?: data["timestamp"] ?: data["time"] ?: data["date"] ?: data["sentAt"]
         val millis = readTimestampMillis(rawTime) ?: System.currentTimeMillis()
 
-        // Check 7-day age cutoff when a valid date exists
         if (millis > 0L) {
             val ageMillis = System.currentTimeMillis() - millis
             val sevenDaysMillis = 7L * 24L * 60L * 60L * 1000L
@@ -302,7 +360,7 @@ object FirestoreParsers {
 
         val senderName = firstNonBlankString(
             data,
-            "userName", "senderName", "name", "displayName", "userName", "username", "author", "sender", "user"
+            "userName", "senderName", "name", "displayName", "username", "author", "sender", "user"
         ).ifBlank { "Guest" }
 
         val rawTime = data["createdAt"] ?: data["createdAtMs"] ?: data["timestamp"] ?: data["time"] ?: data["sentAt"]

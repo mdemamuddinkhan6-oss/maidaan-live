@@ -25,6 +25,7 @@ import com.example.data.LocalPreferencesRepository
 import com.example.data.MaidaanRepository
 import com.example.data.NotificationItem
 import com.example.data.NotificationsSnapshot
+import com.example.data.OneSignalPushBridge
 import com.example.data.StreamItem
 import com.example.data.StreamsSnapshot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,6 +61,7 @@ data class MaidaanUiState(
     val activeTab: MainTab = MainTab.HOME,
     val activeStreamId: String? = null,
     val activePopupNotification: NotificationItem? = null,
+    val isPushEnabled: Boolean = false,
 ) {
     val liveStreams: List<StreamItem>
         get() = streams.filter { it.isLive }
@@ -89,6 +91,7 @@ private data class LocalStateBundle(
     val guestDisplayName: String,
     val activeTab: MainTab,
     val activeStreamId: String?,
+    val isPushEnabled: Boolean,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -108,6 +111,17 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     private var previousNotificationIds = setOf<String>()
     private var pendingInitialNotification: NotificationItem? = null
 
+    init {
+        viewModelScope.launch {
+            OneSignalPushBridge.openAlertsCounter.collect { count ->
+                if (count > 0) {
+                    closePlayer()
+                    selectTab(MainTab.NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
     private val localBundleFlow = combine(
         prefs.favoriteIds,
         prefs.reminderIds,
@@ -117,6 +131,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         prefs.guestDisplayName,
         activeTab,
         activeStreamId,
+        OneSignalPushBridge.isPushEnabled,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         LocalStateBundle(
@@ -128,6 +143,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             guestDisplayName = values[5] as String,
             activeTab = values[6] as MainTab,
             activeStreamId = values[7] as String?,
+            isPushEnabled = values[8] as Boolean,
         )
     }
 
@@ -161,6 +177,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             activeTab = local.activeTab,
             activeStreamId = local.activeStreamId,
             activePopupNotification = popup,
+            isPushEnabled = local.isPushEnabled,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -186,6 +203,18 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.setPermissionScreenShown(shown)
         }
+    }
+
+    fun requestOneSignalPermissionAndOptIn() {
+        OneSignalPushBridge.requestPermissionAndOptIn(getApplication())
+    }
+
+    fun optInOneSignalIfPermitted() {
+        OneSignalPushBridge.optInIfPermitted(getApplication())
+    }
+
+    fun refreshPushStatus() {
+        OneSignalPushBridge.refreshPushStatus(getApplication())
     }
 
     fun checkAndShowInitialNotificationPopup() {
@@ -233,7 +262,9 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.markPopupSeen(item.id)
             activePopup.value = item
-            postSystemNotification(getApplication(), item)
+            if (!OneSignalPushBridge.wasRecentlyDeliveredByOneSignal(item.title, item.message)) {
+                postSystemNotification(getApplication(), item)
+            }
             playNotificationSoundAndVibrate(getApplication())
         }
     }
@@ -251,12 +282,17 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             headsUp = true,
             priority = 1,
         )
-        triggerPopupAndSystemNotification(latest)
+        viewModelScope.launch {
+            prefs.markPopupSeen(latest.id)
+            activePopup.value = latest
+            postSystemNotification(getApplication(), latest)
+            playNotificationSoundAndVibrate(getApplication())
+        }
     }
 
     private fun postSystemNotification(context: Context, item: NotificationItem) {
         try {
-            val channelId = "maidaan_live_alerts"
+            val channelId = OneSignalPushBridge.ALERT_CHANNEL_ID
             val notificationManager = NotificationManagerCompat.from(context)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

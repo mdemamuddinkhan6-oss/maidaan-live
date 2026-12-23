@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -71,6 +72,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.MaidaanViewModel
@@ -154,6 +158,7 @@ fun MaidaanLiveApp(
     viewModel: MaidaanViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val chatMessages by viewModel.activeChatMessages.collectAsStateWithLifecycle()
     val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
@@ -161,7 +166,12 @@ fun MaidaanLiveApp(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
+        if (granted) {
+            viewModel.optInOneSignalIfPermitted()
+        } else {
+            viewModel.refreshPushStatus()
+        }
         viewModel.setPermissionScreenShown(true)
     }
 
@@ -174,6 +184,24 @@ fun MaidaanLiveApp(
         true
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.optInOneSignalIfPermitted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(isPermissionAlreadyGranted) {
+        if (isPermissionAlreadyGranted) {
+            viewModel.optInOneSignalIfPermitted()
+        }
+    }
+
     // Show First Launch Permission Screen if Android 13+ and not shown yet and permission not granted
     val showPermissionScreen = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         !uiState.permissionScreenShown &&
@@ -182,6 +210,7 @@ fun MaidaanLiveApp(
     if (showPermissionScreen) {
         FirstLaunchPermissionScreen(
             onRequestPermission = {
+                viewModel.requestOneSignalPermissionAndOptIn()
                 notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             },
             onSkip = {
@@ -393,6 +422,7 @@ fun MaidaanLiveApp(
                             },
                             onTestPopupClick = { viewModel.testReplayLatestNotification() },
                             onReRequestPermission = {
+                                viewModel.requestOneSignalPermissionAndOptIn()
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                 }

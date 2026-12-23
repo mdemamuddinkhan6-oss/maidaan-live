@@ -106,6 +106,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -136,12 +137,17 @@ private data class VideoQualityOption(
     val trackIndex: Int,
 )
 
-private fun isValidHlsM3u8Url(url: String): Boolean {
-    if (url.isBlank()) return false
-    val lower = url.trim().lowercase(Locale.ROOT)
-    if (!lower.startsWith("https://")) return false
-    if (lower.contains("videoplayback") || lower.contains("googlevideo") || lower.contains("redirector")) return false
-    return lower.contains(".m3u8")
+fun sanitizeAndValidateHlsUrl(rawUrl: String): String? {
+    val cleaned = rawUrl
+        .replace("\r", "")
+        .replace("\n", "")
+        .trim()
+    if (cleaned.isEmpty()) return null
+    val lower = cleaned.lowercase(Locale.ROOT)
+    val hasValidScheme = lower.startsWith("http://") || lower.startsWith("https://")
+    if (!hasValidScheme) return null
+    if (!lower.contains("m3u8")) return null
+    return cleaned
 }
 
 @OptIn(UnstableApi::class)
@@ -168,10 +174,10 @@ fun PlayerScreen(
     val configuration = LocalConfiguration.current
 
     val validServer1 = remember(stream) {
-        if (isValidHlsM3u8Url(stream.server1Url)) stream.server1Url else ""
+        sanitizeAndValidateHlsUrl(stream.server1Url).orEmpty()
     }
     val validServer2 = remember(stream) {
-        if (isValidHlsM3u8Url(stream.server2Url)) stream.server2Url else ""
+        sanitizeAndValidateHlsUrl(stream.server2Url).orEmpty()
     }
 
     var activeServer by rememberSaveable(stream.id) {
@@ -185,7 +191,7 @@ fun PlayerScreen(
         }
     }
 
-    val hasValidUrl = isValidHlsM3u8Url(currentStreamUrl)
+    val hasValidUrl = sanitizeAndValidateHlsUrl(currentStreamUrl) != null
 
     var isFullscreenRequested by rememberSaveable { mutableStateOf(false) }
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -196,6 +202,11 @@ fun PlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var isMuted by rememberSaveable { mutableStateOf(false) }
     var hasPlaybackError by remember { mutableStateOf(false) }
+    var isRetrying by remember { mutableStateOf(false) }
+    var retryAttemptOnServer by remember { mutableIntStateOf(0) }
+    var hasAutoSwitchedToServer2 by remember { mutableStateOf(false) }
+    var hasReturnedToServer1 by remember { mutableStateOf(false) }
+    var pendingErrorToken by remember { mutableIntStateOf(0) }
     var qualityOptions by remember { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
     var selectedQualityId by rememberSaveable(stream.id, activeServer) { mutableStateOf("auto") }
     var showQualityMenu by remember { mutableStateOf(false) }
@@ -242,16 +253,18 @@ fun PlayerScreen(
         }
     }
 
-    // Initialize ExoPlayer
-    val exoPlayer = remember(context) {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
+    val httpDataSourceFactory = remember {
+        DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(15_000)
-            .setUserAgent("MaidaanLiveAndroid/1.0")
+            .setAllowCrossProtocolRedirects(true)
+    }
 
+    // Initialize ExoPlayer
+    val exoPlayer = remember(context, httpDataSourceFactory) {
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
             .build()
     }
 
@@ -262,6 +275,10 @@ fun PlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     hasPlaybackError = false
+                    isRetrying = false
+                    retryAttemptOnServer = 0
+                    hasAutoSwitchedToServer2 = false
+                    hasReturnedToServer1 = false
                 }
             }
 
@@ -271,7 +288,7 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                hasPlaybackError = true
+                pendingErrorToken++
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -285,19 +302,67 @@ fun PlayerScreen(
         }
     }
 
-    // Load media item when URL or retry changes
+    // Auto-retry same server up to 2 times -> auto-switch to Server 2 (and retry) -> return to Server 1 -> show error
+    LaunchedEffect(pendingErrorToken) {
+        if (pendingErrorToken == 0) return@LaunchedEffect
+        if (!hasValidUrl) {
+            isRetrying = false
+            isBuffering = false
+            hasPlaybackError = true
+            return@LaunchedEffect
+        }
+
+        if (retryAttemptOnServer < 2) {
+            isRetrying = true
+            isBuffering = true
+            hasPlaybackError = false
+            delay(1_500L)
+            retryAttemptOnServer += 1
+            retryNonce += 1
+        } else if (activeServer == 1 && validServer2.isNotBlank() && !hasAutoSwitchedToServer2) {
+            isRetrying = true
+            isBuffering = true
+            hasPlaybackError = false
+            delay(1_000L)
+            hasAutoSwitchedToServer2 = true
+            retryAttemptOnServer = 0
+            activeServer = 2
+            retryNonce += 1
+        } else if (activeServer == 2 && validServer1.isNotBlank() && !hasReturnedToServer1) {
+            isRetrying = true
+            isBuffering = true
+            hasPlaybackError = false
+            delay(1_000L)
+            hasReturnedToServer1 = true
+            retryAttemptOnServer = 2 // Final attempt on Server 1 before showing error
+            activeServer = 1
+            retryNonce += 1
+        } else {
+            isRetrying = false
+            isBuffering = false
+            hasPlaybackError = true
+        }
+    }
+
+    // Load media item via explicit HlsMediaSource when URL or retry changes
     LaunchedEffect(currentStreamUrl, retryNonce, hasValidUrl) {
         if (!hasValidUrl) {
             isBuffering = false
+            isRetrying = false
             hasPlaybackError = true
             exoPlayer.stop()
             return@LaunchedEffect
         }
         hasPlaybackError = false
         isBuffering = true
-        val builder = MediaItem.Builder().setUri(currentStreamUrl)
-        builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        exoPlayer.setMediaItem(builder.build())
+        val mediaItem = MediaItem.Builder()
+            .setUri(currentStreamUrl)
+            .setMimeType(MimeTypes.APPLICATION_M3U8)
+            .build()
+        val hlsMediaSource = HlsMediaSource.Factory(httpDataSourceFactory)
+            .setAllowChunklessPreparation(true)
+            .createMediaSource(mediaItem)
+        exoPlayer.setMediaSource(hlsMediaSource)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
     }
@@ -359,8 +424,8 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Buffering indicator
-            if (isBuffering && !hasPlaybackError) {
+            // Buffering / retrying indicator
+            if ((isBuffering || isRetrying) && !hasPlaybackError) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -373,7 +438,11 @@ fun PlayerScreen(
                     ) {
                         CircularProgressIndicator(color = EmeraldPrimary)
                         Text(
-                            text = "Stream load ho raha hai...",
+                            text = if (isRetrying) {
+                                "Server $activeServer se dobara connect ho raha hai..."
+                            } else {
+                                "Stream load ho raha hai..."
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
                         )
@@ -381,7 +450,7 @@ fun PlayerScreen(
                 }
             }
 
-            // Error Overlay with exact Hindi messages
+            // Error Overlay shown ONLY after auto-retries fail
             if (hasPlaybackError) {
                 Box(
                     modifier = Modifier
@@ -401,11 +470,7 @@ fun PlayerScreen(
                             modifier = Modifier.size(34.dp),
                         )
                         Text(
-                            text = if (!hasValidUrl) {
-                                "Video link galat/expire hai, admin se sahi https .m3u8 link dalwayein"
-                            } else {
-                                "Stream load nahi ho raha, Server 2 try karo"
-                            },
+                            text = "Video chal nahi raha. Link check karein ya Server 2 try karein.",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                         )
@@ -414,7 +479,13 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Button(
-                                onClick = { retryNonce++ },
+                                onClick = {
+                                    retryAttemptOnServer = 0
+                                    hasAutoSwitchedToServer2 = false
+                                    hasReturnedToServer1 = false
+                                    hasPlaybackError = false
+                                    retryNonce++
+                                },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = EmeraldPrimary,
                                     contentColor = ObsidianBg,
@@ -430,18 +501,22 @@ fun PlayerScreen(
                                 Text("Retry")
                             }
 
-                            if (stream.hasBothServers && validServer2.isNotBlank()) {
-                                val nextServer = if (activeServer == 1) 2 else 1
+                            if (validServer2.isNotBlank()) {
+                                val targetServer = if (activeServer == 1) 2 else if (validServer1.isNotBlank()) 1 else 2
                                 OutlinedButton(
                                     onClick = {
-                                        activeServer = nextServer
+                                        activeServer = targetServer
+                                        retryAttemptOnServer = 0
+                                        hasAutoSwitchedToServer2 = false
+                                        hasReturnedToServer1 = false
+                                        hasPlaybackError = false
                                         retryNonce++
                                     },
                                     border = BorderStroke(1.dp, AmberGold),
                                     modifier = Modifier.testTag("player_error_switch_server"),
                                 ) {
                                     Text(
-                                        text = "Server $nextServer Try Karo",
+                                        text = "Server $targetServer",
                                         color = AmberGold,
                                     )
                                 }
@@ -514,7 +589,7 @@ fun PlayerScreen(
                             }
                         }
 
-                        if (stream.hasBothServers && validServer2.isNotBlank()) {
+                        if (validServer1.isNotBlank() && validServer2.isNotBlank()) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.padding(end = 6.dp),
@@ -524,6 +599,9 @@ fun PlayerScreen(
                                     selected = activeServer == 1,
                                     onClick = {
                                         activeServer = 1
+                                        retryAttemptOnServer = 0
+                                        hasAutoSwitchedToServer2 = false
+                                        hasReturnedToServer1 = false
                                         retryNonce++
                                     },
                                     modifier = Modifier.testTag("overlay_server_1"),
@@ -533,6 +611,9 @@ fun PlayerScreen(
                                     selected = activeServer == 2,
                                     onClick = {
                                         activeServer = 2
+                                        retryAttemptOnServer = 0
+                                        hasAutoSwitchedToServer2 = false
+                                        hasReturnedToServer1 = false
                                         retryNonce++
                                     },
                                     modifier = Modifier.testTag("overlay_server_2"),
@@ -816,7 +897,7 @@ fun PlayerScreen(
                             }
                         }
 
-                        if (stream.hasBothServers && validServer2.isNotBlank()) {
+                        if (validServer1.isNotBlank() && validServer2.isNotBlank()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -832,6 +913,9 @@ fun PlayerScreen(
                                     selected = activeServer == 1,
                                     onClick = {
                                         activeServer = 1
+                                        retryAttemptOnServer = 0
+                                        hasAutoSwitchedToServer2 = false
+                                        hasReturnedToServer1 = false
                                         retryNonce++
                                     },
                                     modifier = Modifier.testTag("body_server_1"),
@@ -841,6 +925,9 @@ fun PlayerScreen(
                                     selected = activeServer == 2,
                                     onClick = {
                                         activeServer = 2
+                                        retryAttemptOnServer = 0
+                                        hasAutoSwitchedToServer2 = false
+                                        hasReturnedToServer1 = false
                                         retryNonce++
                                     },
                                     modifier = Modifier.testTag("body_server_2"),

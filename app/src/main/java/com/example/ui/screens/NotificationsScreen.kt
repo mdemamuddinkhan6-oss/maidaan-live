@@ -93,11 +93,37 @@ fun NotificationsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(
-                            text = "Suchnayein • Alerts",
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Suchnayein • Alerts",
+                                style = MaterialTheme.typography.headlineSmall,
+                            )
+                            Surface(
+                                color = if (uiState.isPushEnabled) {
+                                    EmeraldPrimary.copy(alpha = 0.16f)
+                                } else {
+                                    LiveCrimson.copy(alpha = 0.16f)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (uiState.isPushEnabled) EmeraldPrimary.copy(alpha = 0.6f)
+                                    else LiveCrimson.copy(alpha = 0.6f),
+                                ),
+                                modifier = Modifier.testTag("push_status_text"),
+                            ) {
+                                Text(
+                                    text = if (uiState.isPushEnabled) "Push: ON" else "Push: OFF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uiState.isPushEnabled) EmeraldPrimary else LiveCrimson,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
                         val unread = uiState.unreadNotificationCount
                         Text(
                             text = if (unread > 0) "$unread nayi update" else "Sabhi updates padh li gayi hain",
@@ -136,7 +162,7 @@ fun NotificationsScreen(
                 }
             }
 
-            if (!isPermissionGranted) {
+            if (!isPermissionGranted || !uiState.isPushEnabled) {
                 item(key = "permission_banner") {
                     Card(
                         modifier = Modifier

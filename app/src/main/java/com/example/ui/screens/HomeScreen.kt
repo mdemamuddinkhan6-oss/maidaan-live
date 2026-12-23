@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.ConnectionState
@@ -42,12 +45,29 @@ fun HomeScreen(
     onSeeAllLive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val liveMatches = uiState.liveStreams
     val upcomingMatches = uiState.upcomingStreams
 
-    val bannerTargetId = uiState.settings.bannerStreamId
+    val showBanner = uiState.settings.isBannerActive && uiState.settings.bannerUrl.isNotBlank()
+    val bannerLinkUrl = uiState.settings.bannerLinkUrl.trim()
+    val bannerStreamId = uiState.settings.bannerStreamId
         .takeIf { id -> id.isNotBlank() && uiState.streams.any { it.id == id } }
-        ?: liveMatches.firstOrNull()?.id
+
+    val onBannerClick: (() -> Unit)? = when {
+        bannerLinkUrl.startsWith("http://", ignoreCase = true) ||
+            bannerLinkUrl.startsWith("https://", ignoreCase = true) -> {
+            {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(bannerLinkUrl)))
+                }
+            }
+        }
+        bannerStreamId != null -> {
+            { onWatchStream(bannerStreamId) }
+        }
+        else -> null
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -61,12 +81,13 @@ fun HomeScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "hero_banner") {
-                HeroBannerCard(
-                    settings = uiState.settings,
-                    liveCount = liveMatches.size,
-                    onBannerClick = bannerTargetId?.let { id -> { onWatchStream(id) } },
-                )
+            if (showBanner) {
+                item(key = "hero_banner") {
+                    HeroBannerCard(
+                        settings = uiState.settings,
+                        onBannerClick = onBannerClick,
+                    )
+                }
             }
 
             when {

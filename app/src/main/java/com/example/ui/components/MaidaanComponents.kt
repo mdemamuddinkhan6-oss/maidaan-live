@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -45,12 +47,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -77,6 +82,74 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PitchSurface
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+
+fun decodeDataImageBytes(source: String): ByteArray? {
+    val trimmed = source.trim()
+    if (!trimmed.startsWith("data:image", ignoreCase = true)) return null
+    val commaIdx = trimmed.indexOf(',')
+    if (commaIdx < 0 || commaIdx + 1 >= trimmed.length) return null
+    val base64Payload = trimmed.substring(commaIdx + 1)
+        .replace("\r", "")
+        .replace("\n", "")
+        .trim()
+    if (base64Payload.isEmpty()) return null
+    return runCatching {
+        Base64.decode(base64Payload, Base64.DEFAULT).takeIf { it.isNotEmpty() }
+    }.getOrNull()
+}
+
+@Composable
+fun SmartThumbnailImage(
+    imageSource: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val trimmed = imageSource.trim()
+    val isDataImage = trimmed.startsWith("data:image", ignoreCase = true)
+
+    if (isDataImage) {
+        val decodedBitmap: ImageBitmap? = remember(trimmed) {
+            decodeDataImageBytes(trimmed)?.let { bytes ->
+                runCatching {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+        if (decodedBitmap != null) {
+            Image(
+                bitmap = decodedBitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier,
+            )
+        } else {
+            Image(
+                painter = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier,
+            )
+        }
+    } else if (trimmed.isNotBlank()) {
+        AsyncImage(
+            model = trimmed,
+            contentDescription = contentDescription,
+            placeholder = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+            fallback = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+            error = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+    } else {
+        Image(
+            painter = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+    }
+}
 
 @Composable
 fun MaidaanTopBar(
@@ -243,7 +316,6 @@ fun UpcomingBadge(
 @Composable
 fun HeroBannerCard(
     settings: AppSettings,
-    liveCount: Int,
     onBannerClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -258,7 +330,7 @@ fun HeroBannerCard(
             .fillMaxWidth()
             .then(clickableModifier)
             .testTag("home_hero_banner"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = CardSurface),
         border = BorderStroke(1.dp, BorderHairline),
     ) {
@@ -267,81 +339,53 @@ fun HeroBannerCard(
                 .fillMaxWidth()
                 .height(172.dp),
         ) {
-            if (settings.bannerUrl.isNotBlank()) {
-                AsyncImage(
-                    model = settings.bannerUrl,
-                    contentDescription = settings.bannerTitle.ifBlank { "Maidaan Live Featured Banner" },
-                    fallback = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
-                    error = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
-                    contentDescription = "Maidaan Live Stadium Banner",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                ObsidianBg.copy(alpha = 0.20f),
-                                ObsidianBg.copy(alpha = 0.65f),
-                                ObsidianBg.copy(alpha = 0.96f),
-                            )
-                        )
-                    )
+            SmartThumbnailImage(
+                imageSource = settings.bannerUrl,
+                contentDescription = settings.bannerTitle.ifBlank { "Maidaan Live Featured Banner" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            if (settings.bannerTitle.isNotBlank() || settings.announcement.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    ObsidianBg.copy(alpha = 0.35f),
+                                    ObsidianBg.copy(alpha = 0.90f),
+                                )
+                            )
+                        )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Surface(
-                        color = EmeraldDark.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
-                    ) {
+                    if (settings.bannerTitle.isNotBlank()) {
                         Text(
-                            text = if (liveCount > 0) "$liveCount MATCH ABHI LIVE" else "MAIDAAN STADIUM",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldGlow,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            text = settings.bannerTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = settings.bannerTitle.ifBlank { "Har Bada Match, Seedha Live" },
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val sub = settings.announcement.ifBlank {
-                        "Multi-server HD stream, real-time score aur live match chat"
+                    if (settings.announcement.isNotBlank()) {
+                        Text(
+                            text = settings.announcement,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        text = sub,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
@@ -385,23 +429,12 @@ fun MatchCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f),
             ) {
-                if (stream.thumbnailUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = stream.thumbnailUrl,
-                        contentDescription = stream.title,
-                        fallback = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
-                        error = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
-                        contentDescription = stream.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                SmartThumbnailImage(
+                    imageSource = stream.thumbnailUrl,
+                    contentDescription = stream.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 Box(
                     modifier = Modifier
