@@ -1,0 +1,6 @@
+{
+  "name": "Maidaan Live",
+  "description": "Live sports streaming, real-time match scores, multi-server HLS player, and live match chat for Maidaan Live.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

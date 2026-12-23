@@ -1,0 +1,729 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SportsCricket
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.AppSettings
+import com.example.data.NotificationItem
+import com.example.data.StreamItem
+import com.example.ui.theme.AmberDark
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.BorderHairline
+import com.example.ui.theme.CardSurface
+import com.example.ui.theme.ElevatedSurface
+import com.example.ui.theme.EmeraldDark
+import com.example.ui.theme.EmeraldGlow
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonDark
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.PitchSurface
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun MaidaanTopBar(
+    unreadCount: Int,
+    onBellClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(EmeraldPrimary, Color(0xFF059669))
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Maidaan Live Logo",
+                    tint = ObsidianBg,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Maidaan Live",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                    )
+                    Surface(
+                        color = LiveCrimsonDark,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = "HD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LiveCrimson,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "Har Match Seedha • Live Sports",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onBellClick,
+            modifier = Modifier.testTag("top_bar_bell_button"),
+        ) {
+            Box(contentAlignment = Alignment.TopEnd) {
+                Icon(
+                    imageVector = if (unreadCount > 0) Icons.Filled.Notifications else Icons.Outlined.Notifications,
+                    contentDescription = "Notifications kholein",
+                    tint = if (unreadCount > 0) AmberGold else TextPrimary,
+                    modifier = Modifier.size(26.dp),
+                )
+                if (unreadCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(LiveCrimson)
+                            .border(1.5.dp, ObsidianBg, CircleShape)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LivePulseBadge(
+    modifier: Modifier = Modifier,
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
+    val dotAlpha by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "dot_alpha",
+    )
+
+    Surface(
+        modifier = modifier,
+        color = LiveCrimson,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .alpha(dotAlpha)
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
+            Text(
+                text = "LIVE",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+fun UpcomingBadge(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = AmberDark.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.6f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Schedule,
+                contentDescription = null,
+                tint = AmberGold,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = "AANE WALA",
+                style = MaterialTheme.typography.labelSmall,
+                color = AmberGold,
+            )
+        }
+    }
+}
+
+@Composable
+fun HeroBannerCard(
+    settings: AppSettings,
+    liveCount: Int,
+    onBannerClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val clickableModifier = if (onBannerClick != null) {
+        Modifier.clickable(onClick = onBannerClick)
+    } else {
+        Modifier
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(clickableModifier)
+            .testTag("home_hero_banner"),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(1.dp, BorderHairline),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(172.dp),
+        ) {
+            if (settings.bannerUrl.isNotBlank()) {
+                AsyncImage(
+                    model = settings.bannerUrl,
+                    contentDescription = settings.bannerTitle.ifBlank { "Maidaan Live Featured Banner" },
+                    fallback = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                    error = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                    contentDescription = "Maidaan Live Stadium Banner",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                ObsidianBg.copy(alpha = 0.20f),
+                                ObsidianBg.copy(alpha = 0.65f),
+                                ObsidianBg.copy(alpha = 0.96f),
+                            )
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = EmeraldDark.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = if (liveCount > 0) "$liveCount MATCH ABHI LIVE" else "MAIDAAN STADIUM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldGlow,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = settings.bannerTitle.ifBlank { "Har Bada Match, Seedha Live" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val sub = settings.announcement.ifBlank {
+                        "Multi-server HD stream, real-time score aur live match chat"
+                    }
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MatchCard(
+    stream: StreamItem,
+    isFavorite: Boolean,
+    isReminderSet: Boolean,
+    onWatchClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleReminder: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val favTint by animateColorAsState(
+        targetValue = if (isFavorite) LiveCrimson else TextSecondary,
+        label = "fav_tint",
+    )
+    val bellTint by animateColorAsState(
+        targetValue = if (isReminderSet) AmberGold else TextSecondary,
+        label = "bell_tint",
+    )
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onWatchClick)
+            .testTag("match_card_${stream.id}"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (stream.isLive) EmeraldPrimary.copy(alpha = 0.42f) else BorderHairline,
+        ),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+            ) {
+                if (stream.thumbnailUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = stream.thumbnailUrl,
+                        contentDescription = stream.title,
+                        fallback = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                        error = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_stadium_hero_1797965230742),
+                        contentDescription = stream.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    ObsidianBg.copy(alpha = 0.35f),
+                                    Color.Transparent,
+                                    ObsidianBg.copy(alpha = 0.90f),
+                                )
+                            )
+                        )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (stream.isLive) {
+                        LivePulseBadge()
+                    } else {
+                        UpcomingBadge()
+                    }
+                    if (stream.category.isNotBlank()) {
+                        Surface(
+                            color = ObsidianBg.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = stream.category,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (stream.hasServer1) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp),
+                        color = ObsidianBg.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, BorderHairline),
+                    ) {
+                        Text(
+                            text = if (stream.hasBothServers) "2 Servers" else "Server 1",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldGlow,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                if (stream.hasServer1) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(ObsidianBg.copy(alpha = 0.72f))
+                            .border(1.5.dp, EmeraldPrimary.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Stream chalayein",
+                            tint = EmeraldGlow,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = stream.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (stream.subtitle.isNotBlank() && stream.subtitle != stream.category) {
+                        Text(
+                            text = stream.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (stream.hasScore) {
+                Surface(
+                    color = PitchSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "SCORE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPrimary,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stream.scoreText,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ElevatedSurface.copy(alpha = 0.55f))
+                    .padding(start = 14.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val infoText = when {
+                        stream.startTimeText.isNotBlank() -> stream.startTimeText
+                        stream.isLive -> "Abhi Stream Chal Rahi Hai"
+                        else -> "Jald Shuru Hoga"
+                    }
+                    Text(
+                        text = infoText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("favorite_btn_${stream.id}"),
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Favorites se hatayein" else "Favorites mein save karein",
+                            tint = favTint,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onToggleReminder,
+                        modifier = Modifier.testTag("reminder_btn_${stream.id}"),
+                    ) {
+                        Icon(
+                            imageVector = if (isReminderSet) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                            contentDescription = if (isReminderSet) "Reminder band karein" else "Match reminder lagayein",
+                            tint = bellTint,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    Surface(
+                        color = if (stream.isLive) EmeraldPrimary else PitchSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = if (stream.isLive) null else BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier
+                            .padding(start = 4.dp, end = 4.dp)
+                            .clickable(onClick = onWatchClick),
+                    ) {
+                        Text(
+                            text = if (stream.isLive) "Dekhein" else "Details",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (stream.isLive) ObsidianBg else TextPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NotificationPopupBanner(
+    notification: NotificationItem,
+    onDismiss: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("notification_popup_banner"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = ElevatedSurface),
+        border = BorderStroke(1.5.dp, AmberGold),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(CardSurface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Notifications,
+                    contentDescription = null,
+                    tint = AmberGold,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = notification.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = notification.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("popup_dismiss_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Band karein",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun HindiEmptyStateCard(
+    icon: ImageVector = Icons.Filled.SportsCricket,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(1.dp, BorderHairline),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(ElevatedSurface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = EmeraldGlow,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+    }
+}
