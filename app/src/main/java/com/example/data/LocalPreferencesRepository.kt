@@ -16,6 +16,16 @@ private val Context.maidaanDataStore by preferencesDataStore(name = "maidaan_liv
 
 class LocalPreferencesRepository(private val context: Context) {
 
+    /** First time this install was opened; older messages are never shown. */
+    fun firstOpenMillis(): Long {
+        val sp = context.getSharedPreferences("maidaan_first_open", Context.MODE_PRIVATE)
+        val existing = sp.getLong("first_open_millis", 0L)
+        if (existing > 0L) return existing
+        val now = System.currentTimeMillis()
+        sp.edit().putLong("first_open_millis", now).apply()
+        return now
+    }
+
     private object Keys {
         val FAVORITE_IDS = stringSetPreferencesKey("favorite_stream_ids")
         val REMINDER_IDS = stringSetPreferencesKey("reminder_stream_ids")

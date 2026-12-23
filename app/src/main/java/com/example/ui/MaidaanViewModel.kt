@@ -119,6 +119,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     private val firestore = FirebaseProvider.getFirestore(application)
     private val repository = MaidaanRepository(firestore)
     private val prefs = LocalPreferencesRepository(application)
+    private val firstOpenMillis: Long = prefs.firstOpenMillis()
 
     private val activeTab = MutableStateFlow(MainTab.HOME)
     private val activeStreamId = MutableStateFlow<String?>(null)
@@ -234,7 +235,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
 
         // Detect new notification documents
         processNotificationsUpdate(
-            notifications = remote.notifSnap.notifications,
+            notifications = remote.notifSnap.notifications.filter { it.createdAtMillis >= firstOpenMillis },
             seenPopupIds = local.seenPopupIds,
         )
 
@@ -247,7 +248,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             settings = remote.settings,
             updateInfo = effectiveUpdateInfo,
             updateDismissedForSession = ui.updateDismissedForSession,
-            notifications = remote.notifSnap.notifications,
+            notifications = remote.notifSnap.notifications.filter { it.createdAtMillis >= firstOpenMillis },
             notificationsState = remote.notifSnap.connectionState,
             favoriteIds = local.favoriteIds,
             reminderIds = local.reminderIds,
@@ -359,7 +360,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     fun checkAndShowInitialNotificationPopup() {
         val pending = pendingInitialNotification ?: return
         pendingInitialNotification = null
-        if (pending.id !in uiState.value.seenPopupIds) {
+        if (pending.id !in uiState.value.seenPopupIds && pending.createdAtMillis >= firstOpenMillis && pending.createdAtMillis >= System.currentTimeMillis() - 600_000L) {
             triggerPopupAndSystemNotification(pending)
         }
     }
@@ -409,10 +410,10 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             isInitialNotificationsLoaded = true
             previousNotificationIds = currentIds
 
-            val twentyFourHoursAgo = System.currentTimeMillis() - 86_400_000L
+            val twentyFourHoursAgo = maxOf(firstOpenMillis, System.currentTimeMillis() - 600_000L)
             val recentUnseen = notifications
                 .filter { it.createdAtMillis >= twentyFourHoursAgo && it.id !in seenPopupIds }
-                .maxByOrNull { it.createdAtMillis } ?: notifications.firstOrNull { it.id !in seenPopupIds }
+                .maxByOrNull { it.createdAtMillis }
 
             if (recentUnseen != null) {
                 pendingInitialNotification = recentUnseen
@@ -426,7 +427,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        val brandNew = notifications.filter { it.id !in previousNotificationIds && it.id !in seenPopupIds }
+        val brandNew = notifications.filter { it.id !in previousNotificationIds && it.id !in seenPopupIds && it.createdAtMillis >= firstOpenMillis && it.createdAtMillis >= System.currentTimeMillis() - 600_000L }
         previousNotificationIds = currentIds
 
         val latestNew = brandNew.firstOrNull()

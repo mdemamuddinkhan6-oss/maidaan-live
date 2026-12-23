@@ -29,7 +29,7 @@ object NotificationAlertHelper {
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_STREAM_ID = "extra_stream_id"
 
-    private const val TWENTY_FOUR_HOURS_MS = 86_400_000L
+    private const val TWENTY_FOUR_HOURS_MS = 3_600_000L
     private val postMutex = Mutex()
 
     fun ensureChannels(context: Context) {
