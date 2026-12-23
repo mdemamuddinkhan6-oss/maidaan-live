@@ -150,17 +150,25 @@ private data class VideoQualityOption(
     val trackIndex: Int,
 )
 
+fun shouldForceHlsMimeType(url: String): Boolean {
+    val lower = url.trim().lowercase(Locale.ROOT)
+    if (lower.isEmpty()) return false
+    return lower.contains(".m3u8") || lower.contains("m3u8")
+}
+
 fun sanitizeAndValidateHlsUrl(rawUrl: String): String? {
-    val cleaned = rawUrl
+    val trimmed = rawUrl
         .replace("\r", "")
         .replace("\n", "")
+        .replace("\t", "")
         .trim()
-    if (cleaned.isEmpty()) return null
-    val lower = cleaned.lowercase(Locale.ROOT)
+    if (trimmed.isEmpty()) return null
+    val encoded = trimmed.replace(" ", "%20")
+    val lower = encoded.lowercase(Locale.ROOT)
     val hasValidScheme = lower.startsWith("http://") || lower.startsWith("https://")
     if (!hasValidScheme) return null
-    if (!lower.contains("m3u8")) return null
-    return cleaned
+    if (!shouldForceHlsMimeType(encoded)) return null
+    return encoded
 }
 
 fun buildHlsRequestHeaders(headers: StreamHeaders): Map<String, String> {
@@ -176,6 +184,26 @@ fun buildHlsRequestHeaders(headers: StreamHeaders): Map<String, String> {
 
 fun effectiveUserAgent(headers: StreamHeaders): String {
     return headers.userAgent.trim().ifBlank { DEFAULT_BROWSER_USER_AGENT }
+}
+
+@OptIn(UnstableApi::class)
+fun isTransientPlaybackError(error: PlaybackException?): Boolean {
+    if (error == null) return false
+    val cause = error.cause
+    if (cause is HttpDataSource.InvalidResponseCodeException) {
+        return cause.responseCode == 408 || cause.responseCode == 429 || cause.responseCode in 500..599
+    }
+    if (cause is SocketTimeoutException || cause?.cause is SocketTimeoutException ||
+        cause is UnknownHostException || cause?.cause is UnknownHostException
+    ) {
+        return true
+    }
+    return when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
+        else -> false
+    }
 }
 
 fun classifyHttpStatusError(statusCode: Int): String {
@@ -219,13 +247,14 @@ fun classifyPlaybackError(error: PlaybackException?, hasValidUrl: Boolean): Stri
             "Connection timed out. Please check your internet and tap Retry."
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
             "Network error. Please check your internet connection and tap Retry."
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
+            "Not a valid HLS playlist (.m3u8). Try Server 2 or check the stream URL."
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
-            "Unsupported stream format or invalid HLS playlist. Try Server 2."
+            "Unsupported stream format or codec on this device. Try Server 2."
         PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
             "HTTP stream blocked by network policy. Please try an HTTPS link."
         else -> "Playback failed (${error.errorCodeName}). Tap Retry or switch to Server 2."
@@ -321,6 +350,7 @@ fun PlayerScreen(
     var selectedQualityId by rememberSaveable(stream.id, activeServer) { mutableStateOf("auto") }
     var showQualityMenu by remember { mutableStateOf(false) }
     var retryNonce by remember { mutableIntStateOf(0) }
+    var hasRenderedFirstFrame by remember(stream.id, activeServer, retryNonce) { mutableStateOf(false) }
 
     var chatInput by rememberSaveable(stream.id) { mutableStateOf("") }
     var showNameDialog by remember { mutableStateOf(false) }
@@ -409,6 +439,10 @@ fun PlayerScreen(
             override fun onTracksChanged(tracks: Tracks) {
                 qualityOptions = extractVideoQualityOptions(tracks)
             }
+
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
@@ -429,7 +463,7 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-retry same server with exponential backoff -> auto-switch Server 2 -> fallback Server 1 -> error
+    // Auto-retry once on transient network error -> auto-switch Server 2 -> fallback Server 1 -> error
     LaunchedEffect(pendingErrorToken) {
         if (pendingErrorToken == 0) return@LaunchedEffect
         if (!hasValidUrl) {
@@ -440,19 +474,18 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
 
-        if (retryAttemptOnServer < 2) {
+        if (isTransientPlaybackError(lastPlaybackError) && retryAttemptOnServer < 1) {
             isRetrying = true
             isBuffering = true
             hasPlaybackError = false
-            val backoffMs = if (retryAttemptOnServer == 0) 1_000L else 2_500L
-            delay(backoffMs)
+            delay(1_200L)
             retryAttemptOnServer += 1
             retryNonce += 1
         } else if (activeServer == 1 && validServer2.isNotBlank() && !hasAutoSwitchedToServer2) {
             isRetrying = true
             isBuffering = true
             hasPlaybackError = false
-            delay(1_000L)
+            delay(800L)
             hasAutoSwitchedToServer2 = true
             retryAttemptOnServer = 0
             activeServer = 2
@@ -461,9 +494,9 @@ fun PlayerScreen(
             isRetrying = true
             isBuffering = true
             hasPlaybackError = false
-            delay(1_000L)
+            delay(800L)
             hasReturnedToServer1 = true
-            retryAttemptOnServer = 2
+            retryAttemptOnServer = 1
             activeServer = 1
             retryNonce += 1
         } else {
@@ -499,7 +532,11 @@ fun PlayerScreen(
 
         val mediaItem = MediaItem.Builder()
             .setUri(currentStreamUrl)
-            .setMimeType(MimeTypes.APPLICATION_M3U8)
+            .apply {
+                if (shouldForceHlsMimeType(currentStreamUrl)) {
+                    setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+            }
             .build()
         val hlsMediaSource = HlsMediaSource.Factory(perServerFactory)
             .setAllowChunklessPreparation(true)
@@ -563,6 +600,19 @@ fun PlayerScreen(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+
+            if (!hasRenderedFirstFrame && !hasPlaybackError) {
+                SmartThumbnailImage(
+                    imageSource = stream.thumbnailUrl,
+                    contentDescription = "${stream.title} poster",
+                    contentScale = ContentScale.Crop,
+                    targetWidthPx = 1080,
+                    targetHeightPx = 608,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("player_video_poster"),
+                )
+            }
 
             if ((isBuffering || isRetrying) && !hasPlaybackError) {
                 Box(

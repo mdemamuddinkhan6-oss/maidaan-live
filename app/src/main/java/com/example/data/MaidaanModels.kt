@@ -110,6 +110,10 @@ object FirestoreParsers {
 
     fun parseStream(doc: DocumentSnapshot): StreamItem? {
         val data = doc.data ?: return null
+        return parseStreamData(doc.id, data)
+    }
+
+    fun parseStreamData(docId: String, data: Map<String, Any?>): StreamItem? {
         val title = firstNonBlankString(
             data,
             "title", "name", "matchTitle", "matchName", "heading", "eventName"
@@ -124,12 +128,18 @@ object FirestoreParsers {
             "subtitle", "description", "venue", "round", "league", "tournament"
         ).ifBlank { category }
 
-        val thumbnailUrl = normalizeImageSource(
+        // If thumbnailUrl is explicitly present in Firestore (even if cleared to ""), do NOT fall
+        // back to stale legacy aliases (thumbnail/imageUrl/posterUrl). Only check aliases when
+        // thumbnailUrl is absent from the document.
+        val rawThumb = if (data.containsKey("thumbnailUrl")) {
+            firstNonBlankString(data, "thumbnailUrl")
+        } else {
             firstNonBlankString(
                 data,
-                "thumbnailUrl", "thumbnail", "imageUrl", "image", "poster", "posterUrl", "cover", "coverUrl", "banner", "bannerUrl"
+                "thumbnail", "imageUrl", "image", "poster", "posterUrl", "cover", "coverUrl", "banner", "bannerUrl"
             )
-        )
+        }
+        val thumbnailUrl = normalizeImageSource(rawThumb)
 
         val rawUrl1 = cleanUrlString(
             firstNonBlankString(
@@ -229,7 +239,7 @@ object FirestoreParsers {
             ?: liveTimestampMs
 
         return StreamItem(
-            id = doc.id,
+            id = docId,
             title = title,
             subtitle = subtitle,
             category = category,
@@ -523,13 +533,43 @@ object FirestoreParsers {
     fun normalizeImageSource(raw: String): String {
         val cleaned = raw.trim()
         if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true)) return ""
-        if (cleaned.startsWith("data:image", ignoreCase = true)) {
-            return cleaned.replace("\r", "").replace("\n", "").trim()
+        val noNewlines = cleaned.replace("\r", "").replace("\n", "").replace("\t", "").trim()
+        if (noNewlines.startsWith("data:image", ignoreCase = true)) {
+            val commaIdx = noNewlines.indexOf(',')
+            return if (commaIdx >= 0) {
+                val header = noNewlines.substring(0, commaIdx + 1)
+                val body = noNewlines.substring(commaIdx + 1).replace(" ", "")
+                header + body
+            } else {
+                noNewlines
+            }
         }
-        if (cleaned.startsWith("//")) {
-            return "https:$cleaned"
+        if (noNewlines.startsWith("//")) {
+            return "https:$noNewlines"
         }
-        return cleaned.replace("\r", "").replace("\n", "").trim()
+        if (isRawBase64Image(noNewlines)) {
+            return noNewlines.replace(" ", "")
+        }
+        return noNewlines
+    }
+
+    fun isRawBase64Image(value: String): Boolean {
+        val candidate = value.replace("\r", "").replace("\n", "").replace(" ", "").trim()
+        if (candidate.length < 32) return false
+        val lower = candidate.lowercase(Locale.ROOT)
+        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("//") || lower.startsWith("data:")) {
+            return false
+        }
+        // Fast magic-prefix check for JPEG (/9j/), PNG (iVBORw0), GIF (R0lGOD), WebP (UklGR)
+        if (candidate.startsWith("/9j/") || candidate.startsWith("iVBORw0") ||
+            candidate.startsWith("R0lGOD") || candidate.startsWith("UklGR")
+        ) {
+            return true
+        }
+        // Generic base64 payload check (valid base64 chars, no URL-like slashes-with-domain)
+        return candidate.all { ch ->
+            ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '+' || ch == '/' || ch == '=' || ch == '-' || ch == '_'
+        } && !candidate.contains("://")
     }
 
     fun cleanUrlString(raw: String): String {

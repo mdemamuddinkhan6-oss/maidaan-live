@@ -13,11 +13,11 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.maidaanlive.mxdqpk"
+    applicationId = "com.maidaanlive.app"
     minSdk = 24
     targetSdk = 37
-    versionCode = 5
-    versionName = "1.3.0"
+    versionCode = 10
+    versionName = "2.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

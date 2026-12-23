@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
+import java.security.MessageDigest
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -52,6 +53,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -76,6 +78,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.AppSettings
+import com.example.data.FirestoreParsers
 import com.example.data.NotificationItem
 import com.example.data.StreamItem
 import com.example.ui.theme.AmberDark
@@ -96,32 +99,73 @@ import com.example.ui.theme.TextSecondary
 private const val DEFAULT_IMAGE_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
 
+val LocalImageRefreshToken = compositionLocalOf { 0 }
+
+fun sha256Key(source: String): String {
+    return runCatching {
+        val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
+        digest.joinToString("") { "%02x".format(it) }
+    }.getOrElse { "${source.length}_${source.hashCode()}" }
+}
+
 private object Base64ImageCache {
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 10L).toInt().coerceIn(2_048, 12_288)
-    private val cache = object : LruCache<Int, Bitmap>(maxKb) {
-        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    private val cache = object : LruCache<String, Bitmap>(maxKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
-    fun get(key: String): Bitmap? = cache.get(key.hashCode())
+    fun get(key: String): Bitmap? = cache.get(key)
     fun put(key: String, bitmap: Bitmap) {
-        cache.put(key.hashCode(), bitmap)
+        cache.put(key, bitmap)
     }
+}
+
+fun isBase64ImageSource(source: String): Boolean {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("data:image", ignoreCase = true)) return true
+    return FirestoreParsers.isRawBase64Image(trimmed)
 }
 
 fun decodeDataImageBytes(source: String): ByteArray? {
     val trimmed = source.trim()
-    if (!trimmed.startsWith("data:image", ignoreCase = true)) return null
-    val commaIdx = trimmed.indexOf(',')
-    if (commaIdx < 0 || commaIdx + 1 >= trimmed.length) return null
-    val base64Payload = trimmed.substring(commaIdx + 1)
+    if (trimmed.isEmpty()) return null
+
+    val rawPayload = if (trimmed.startsWith("data:image", ignoreCase = true)) {
+        val commaIdx = trimmed.indexOf(',')
+        if (commaIdx < 0 || commaIdx + 1 >= trimmed.length) return null
+        trimmed.substring(commaIdx + 1)
+    } else if (FirestoreParsers.isRawBase64Image(trimmed)) {
+        trimmed
+    } else {
+        return null
+    }
+
+    val base64Payload = rawPayload
         .replace("\r", "")
         .replace("\n", "")
+        .replace("\t", "")
         .replace(" ", "")
         .trim()
     if (base64Payload.isEmpty()) return null
-    return runCatching {
-        Base64.decode(base64Payload, Base64.DEFAULT).takeIf { it.isNotEmpty() }
-    }.getOrNull()
+
+    val hasValidChars = base64Payload.all { ch ->
+        ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
+            ch == '+' || ch == '/' || ch == '=' || ch == '-' || ch == '_'
+    }
+    if (!hasValidChars) return null
+
+    val decoded = if ('-' in base64Payload || '_' in base64Payload) {
+        runCatching {
+            Base64.decode(base64Payload, Base64.URL_SAFE).takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    } else {
+        runCatching {
+            Base64.decode(base64Payload, Base64.DEFAULT).takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    return decoded
 }
 
 fun calculateInSampleSize(
@@ -147,24 +191,50 @@ fun decodeDownsampledDataImage(
     reqWidth: Int = 1080,
     reqHeight: Int = 608,
 ): Bitmap? {
-    val cached = Base64ImageCache.get(source)
+    val normalized = FirestoreParsers.normalizeImageSource(source)
+    if (normalized.isEmpty()) return null
+
+    val cacheKey = "${sha256Key(normalized)}_${reqWidth}x${reqHeight}"
+    val cached = Base64ImageCache.get(cacheKey)
     if (cached != null && !cached.isRecycled) return cached
 
-    val bytes = decodeDataImageBytes(source) ?: return null
-    return runCatching {
+    val bytes = decodeDataImageBytes(normalized) ?: return null
+    return try {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-        val sampleSize = calculateInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqWidth, reqHeight)
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.RGB_565
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+
+        var sampleSize = calculateInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqWidth, reqHeight)
+        var bitmap: Bitmap? = null
+        var attempt = 0
+        while (attempt < 3 && bitmap == null) {
+            try {
+                val rgb565Opts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, rgb565Opts)
+                    ?: BitmapFactory.decodeByteArray(
+                        bytes,
+                        0,
+                        bytes.size,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        },
+                    )
+            } catch (_: OutOfMemoryError) {
+                sampleSize *= 2
+            }
+            attempt++
         }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
         if (bitmap != null) {
-            Base64ImageCache.put(source, bitmap)
+            Base64ImageCache.put(cacheKey, bitmap)
         }
         bitmap
-    }.getOrNull()
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 @Composable
@@ -177,14 +247,17 @@ fun SmartThumbnailImage(
     targetHeightPx: Int = 608,
 ) {
     val context = LocalContext.current
+    val refreshToken = LocalImageRefreshToken.current
     val trimmed = remember(imageSource) {
-        val s = imageSource.trim()
-        if (s.startsWith("//")) "https:$s" else s
+        FirestoreParsers.normalizeImageSource(imageSource)
     }
-    val isDataImage = trimmed.startsWith("data:image", ignoreCase = true)
+    val isBase64 = remember(trimmed) { isBase64ImageSource(trimmed) }
+    val contentHash = remember(trimmed) {
+        if (trimmed.isNotBlank()) sha256Key(trimmed) else ""
+    }
 
-    if (isDataImage) {
-        val decodedBitmap: ImageBitmap? = remember(trimmed, targetWidthPx, targetHeightPx) {
+    if (isBase64) {
+        val decodedBitmap: ImageBitmap? = remember(contentHash, targetWidthPx, targetHeightPx) {
             decodeDownsampledDataImage(trimmed, targetWidthPx, targetHeightPx)?.asImageBitmap()
         }
         if (decodedBitmap != null) {
@@ -203,9 +276,12 @@ fun SmartThumbnailImage(
             )
         }
     } else if (trimmed.isNotBlank()) {
-        val request = remember(context, trimmed) {
+        val cacheKey = "${contentHash}_$refreshToken"
+        val request = remember(context, trimmed, cacheKey) {
             ImageRequest.Builder(context)
                 .data(trimmed)
+                .memoryCacheKey(cacheKey)
+                .diskCacheKey(cacheKey)
                 .addHeader("User-Agent", DEFAULT_IMAGE_USER_AGENT)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .memoryCachePolicy(CachePolicy.ENABLED)

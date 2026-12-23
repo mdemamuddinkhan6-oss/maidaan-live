@@ -64,6 +64,7 @@ data class MaidaanUiState(
     val searchQuery: String = "",
     val isRefreshing: Boolean = false,
     val refreshFeedbackMessage: String? = null,
+    val imageRefreshNonce: Int = 0,
 ) {
     val liveStreams: List<StreamItem>
         get() = streams.filter { it.isLive }
@@ -104,6 +105,7 @@ private data class UiInteractionBundle(
     val isRefreshing: Boolean,
     val refreshFeedbackMessage: String?,
     val updateDismissedForSession: Boolean,
+    val imageRefreshNonce: Int,
 )
 
 private data class RemoteStateBundle(
@@ -128,6 +130,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     private val isRefreshing = MutableStateFlow(false)
     private val refreshFeedbackMessage = MutableStateFlow<String?>(null)
     private val updateDismissedForSession = MutableStateFlow(false)
+    private val imageRefreshNonce = MutableStateFlow(0)
     private val chatSending = MutableStateFlow(false)
     private val chatError = MutableStateFlow<String?>(null)
 
@@ -183,6 +186,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         isRefreshing,
         refreshFeedbackMessage,
         updateDismissedForSession,
+        imageRefreshNonce,
     ) { values ->
         UiInteractionBundle(
             activeTab = values[0] as MainTab,
@@ -193,6 +197,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             isRefreshing = values[5] as Boolean,
             refreshFeedbackMessage = values[6] as String?,
             updateDismissedForSession = values[7] as Boolean,
+            imageRefreshNonce = values[8] as Int,
         )
     }
 
@@ -263,6 +268,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
             searchQuery = ui.searchQuery,
             isRefreshing = ui.isRefreshing,
             refreshFeedbackMessage = ui.refreshFeedbackMessage,
+            imageRefreshNonce = ui.imageRefreshNonce,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -296,6 +302,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
         if (isRefreshing.value) return
         viewModelScope.launch {
             isRefreshing.value = true
+            imageRefreshNonce.value += 1
             val result = repository.refreshAllFromServer()
             result.onSuccess { bundle ->
                 bundle.updateInfo?.let { info ->

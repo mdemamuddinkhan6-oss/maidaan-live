@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notifications.NotificationAlertHelper
 import com.example.ui.MaidaanViewModel
 import com.example.ui.MainTab
+import com.example.ui.components.LocalImageRefreshToken
 import com.example.ui.components.MaidaanTopBar
 import com.example.ui.components.NotificationPopupBanner
 import com.example.ui.screens.FavoritesScreen
@@ -295,8 +297,9 @@ fun MaidaanLiveApp(
         }
     }
 
-    if (activeStream != null) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalImageRefreshToken provides uiState.imageRefreshNonce) {
+        if (activeStream != null) {
+            Box(modifier = Modifier.fillMaxSize()) {
             PlayerScreen(
                 stream = activeStream,
                 isFavorite = activeStream.id in uiState.favoriteIds,
@@ -346,8 +349,7 @@ fun MaidaanLiveApp(
                 }
             }
         }
-        return
-    }
+    } else {
 
     BackHandler(enabled = uiState.activeTab != MainTab.HOME) {
         viewModel.selectTab(MainTab.HOME)
@@ -526,6 +528,8 @@ fun MaidaanLiveApp(
                 )
             }
         }
+    }
+    }
     }
 }
 

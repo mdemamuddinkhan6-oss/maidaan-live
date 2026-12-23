@@ -2,14 +2,20 @@ package com.example
 
 import android.app.Notification
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.Base64
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppUpdateInfo
 import com.example.data.ConnectionState
+import com.example.data.FirestoreParsers
 import com.example.data.NotificationItem
 import com.example.data.StreamHeaders
 import com.example.data.StreamItem
@@ -18,6 +24,9 @@ import com.example.notifications.NotificationAlertHelper
 import com.example.ui.MaidaanUiState
 import com.example.ui.components.calculateInSampleSize
 import com.example.ui.components.decodeDataImageBytes
+import com.example.ui.components.decodeDownsampledDataImage
+import com.example.ui.components.isBase64ImageSource
+import com.example.ui.components.sha256Key
 import com.example.ui.screens.DEFAULT_BROWSER_USER_AGENT
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.UpdateScreen
@@ -25,10 +34,13 @@ import com.example.ui.screens.buildHlsRequestHeaders
 import com.example.ui.screens.classifyHttpStatusError
 import com.example.ui.screens.classifyPlaybackError
 import com.example.ui.screens.effectiveUserAgent
+import com.example.ui.screens.isTransientPlaybackError
 import com.example.ui.screens.sanitizeAndValidateHlsUrl
+import com.example.ui.screens.shouldForceHlsMimeType
 import com.example.ui.theme.MaidaanLiveTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,6 +49,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -89,18 +102,29 @@ class MaidaanLogicTest {
     }
 
     @Test
-    fun `sanitizeAndValidateHlsUrl accepts mux https stream`() {
-        val url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
-        assertEquals(url, sanitizeAndValidateHlsUrl(url))
+    fun `application identity matches new package name and version 2_0_0`() {
+        assertEquals("com.maidaanlive.app", BuildConfig.APPLICATION_ID)
+        assertEquals(10, BuildConfig.VERSION_CODE)
+        assertEquals("2.0.0", BuildConfig.VERSION_NAME)
     }
 
     @Test
-    fun `sanitizeAndValidateHlsUrl trims spaces newlines and accepts token query`() {
-        val raw = "  \nhttps://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?token=test123 \r\n "
+    fun `sanitizeAndValidateHlsUrl accepts mux https stream`() {
+        val url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+        assertEquals(url, sanitizeAndValidateHlsUrl(url))
+        assertTrue(shouldForceHlsMimeType(url))
+    }
+
+    @Test
+    fun `sanitizeAndValidateHlsUrl trims encodes spaces and forces HLS mime on token links`() {
+        val raw = "  \nhttps://test-streams.mux.dev/x36xhzz/my stream.m3u8?token=test 123 \r\n "
+        val sanitized = sanitizeAndValidateHlsUrl(raw)
         assertEquals(
-            "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?token=test123",
-            sanitizeAndValidateHlsUrl(raw),
+            "https://test-streams.mux.dev/x36xhzz/my%20stream.m3u8?token=test%20123",
+            sanitized,
         )
+        assertTrue(shouldForceHlsMimeType(sanitized!!))
+        assertFalse(shouldForceHlsMimeType("https://example.com/video.mp4"))
     }
 
     @Test
@@ -109,6 +133,7 @@ class MaidaanLogicTest {
         val queryM3u8 = "https://cdn.maidaan.example/play?format=m3u8&token=abc"
         assertEquals(httpUrl, sanitizeAndValidateHlsUrl(httpUrl))
         assertEquals(queryM3u8, sanitizeAndValidateHlsUrl(queryM3u8))
+        assertTrue(shouldForceHlsMimeType(queryM3u8))
     }
 
     @Test
@@ -137,24 +162,125 @@ class MaidaanLogicTest {
     }
 
     @Test
-    fun `http and playback error classifier returns clear English messages`() {
+    fun `http and playback error classifier distinguishes transient vs permanent errors`() {
         assertTrue(classifyHttpStatusError(403).contains("403"))
         assertTrue(classifyHttpStatusError(404).contains("404"))
         assertTrue(classifyHttpStatusError(410).contains("410"))
         assertTrue(classifyHttpStatusError(502).contains("502"))
         assertTrue(classifyPlaybackError(null, hasValidUrl = false).contains("Invalid or empty"))
+
+        val forbiddenCause = HttpDataSource.InvalidResponseCodeException(
+            403,
+            "Forbidden",
+            null,
+            emptyMap(),
+            DataSpec(android.net.Uri.parse("https://example.com/live.m3u8")),
+            ByteArray(0),
+        )
+        val forbiddenEx = PlaybackException(
+            "HTTP 403",
+            forbiddenCause,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        )
+        assertFalse(isTransientPlaybackError(forbiddenEx))
+        assertTrue(classifyPlaybackError(forbiddenEx, hasValidUrl = true).contains("403"))
+
+        val timeoutEx = PlaybackException(
+            "Timeout",
+            null,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        )
+        assertTrue(isTransientPlaybackError(timeoutEx))
+        assertTrue(classifyPlaybackError(timeoutEx, hasValidUrl = true).contains("timed out"))
+
+        val malformedEx = PlaybackException(
+            "Bad manifest",
+            null,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        )
+        assertFalse(isTransientPlaybackError(malformedEx))
+        assertTrue(classifyPlaybackError(malformedEx, hasValidUrl = true).contains("Not a valid HLS playlist"))
     }
 
     @Test
-    fun `decodeDataImageBytes handles valid and malformed base64 safely`() {
-        val validDataUri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-        val decoded = decodeDataImageBytes(validDataUri)
-        assertNotNull(decoded)
-        assertTrue((decoded?.size ?: 0) > 0)
+    fun `real base64 jpeg data URI and raw base64 decode cleanly with whitespace stripped`() {
+        // Real valid 2x2 JPEG bytes encoded to base64
+        val jpegBitmapSource = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        val jpegBytes = ByteArrayOutputStream().use { baos ->
+            jpegBitmapSource.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+            baos.toByteArray()
+        }
+        val rawJpegBase64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        assertTrue("Expected JPEG base64 prefix /9j/", rawJpegBase64.startsWith("/9j/"))
 
+        val dataUriWithSpaces = "  data:image/jpeg;base64,${rawJpegBase64.chunked(12).joinToString("\n ")}  "
+        assertTrue(isBase64ImageSource(dataUriWithSpaces))
+        val decodedUriBytes = decodeDataImageBytes(dataUriWithSpaces)
+        assertNotNull(decodedUriBytes)
+        assertEquals(jpegBytes.size, decodedUriBytes?.size)
+
+        val decodedUriBitmap = decodeDownsampledDataImage(dataUriWithSpaces, reqWidth = 320, reqHeight = 180)
+        assertNotNull(decodedUriBitmap)
+
+        // Raw base64 without data:image prefix
+        val rawWithNewlines = rawJpegBase64.chunked(10).joinToString("\r\n ")
+        assertTrue(isBase64ImageSource(rawWithNewlines))
+        assertNotNull(decodeDataImageBytes(rawWithNewlines))
+        assertNotNull(decodeDownsampledDataImage(rawWithNewlines, reqWidth = 320, reqHeight = 180))
+
+        // Different content produces different SHA-256 cache keys
+        assertNotEquals(sha256Key(dataUriWithSpaces), sha256Key("${dataUriWithSpaces}A"))
+
+        assertFalse(isBase64ImageSource("https://example.com/banner.jpg"))
         assertNull(decodeDataImageBytes("https://example.com/banner.jpg"))
-        assertNull(decodeDataImageBytes("data:image/png;base64,"))
-        assertNull(decodeDataImageBytes("data:image/png;base64,!!!not-base64!!!"))
+        assertNull(decodeDataImageBytes("data:image/jpeg;base64,"))
+        assertNull(decodeDataImageBytes("data:image/jpeg;base64,!!!not-base64!!!"))
+    }
+
+    @Test
+    fun `parseStreamData gives thumbnailUrl strict priority and does not resurrect stale aliases`() {
+        val updatedStream = FirestoreParsers.parseStreamData(
+            docId = "m_updated",
+            data = mapOf(
+                "title" to "IND vs PAK",
+                "thumbnailUrl" to "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==",
+                "thumbnail" to "https://stale.example.com/old_thumb.jpg",
+                "imageUrl" to "https://stale.example.com/old_image.jpg",
+                "posterUrl" to "https://stale.example.com/old_poster.jpg",
+                "streamUrl" to "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+                "isLive" to true,
+            ),
+        )
+        assertNotNull(updatedStream)
+        assertTrue(updatedStream!!.thumbnailUrl.startsWith("data:image/jpeg;base64,/9j/"))
+
+        // When admin clears thumbnailUrl to "", stale aliases must NOT be resurrected
+        val clearedThumbStream = FirestoreParsers.parseStreamData(
+            docId = "m_cleared",
+            data = mapOf(
+                "title" to "IND vs AUS",
+                "thumbnailUrl" to "",
+                "thumbnail" to "https://stale.example.com/old_thumb.jpg",
+                "posterUrl" to "https://stale.example.com/old_poster.jpg",
+                "streamUrl" to "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+                "isLive" to true,
+            ),
+        )
+        assertNotNull(clearedThumbStream)
+        assertEquals("", clearedThumbStream!!.thumbnailUrl)
+
+        // When thumbnailUrl key is absent, fallback alias works
+        val legacyStream = FirestoreParsers.parseStreamData(
+            docId = "m_legacy",
+            data = mapOf(
+                "title" to "Legacy Match",
+                "posterUrl" to "https://cdn.example.com/legacy_poster.jpg",
+                "streamUrl" to "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+                "isLive" to true,
+            ),
+        )
+        assertNotNull(legacyStream)
+        assertEquals("https://cdn.example.com/legacy_poster.jpg", legacyStream!!.thumbnailUrl)
     }
 
     @Test
