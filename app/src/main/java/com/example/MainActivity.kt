@@ -214,7 +214,7 @@ fun MaidaanLiveApp(
         }
     }
 
-    LaunchedEffect(uiState.activeTab) { if (uiState.activeTab == AppTab.NOTIFICATIONS) { viewModel.markAllNotificationsRead(); (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancelAll() } }
+    LaunchedEffect(uiState.activeTab) { if (uiState.activeTab == MainTab.NOTIFICATIONS) { viewModel.markAllNotificationsRead(); (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancelAll() } }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
