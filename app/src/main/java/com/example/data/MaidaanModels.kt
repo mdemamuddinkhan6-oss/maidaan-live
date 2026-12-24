@@ -21,6 +21,7 @@ data class StreamItem(
     val server1Url: String,
     val server2Url: String,
     val websiteUrl: String = "",
+    val playType: String = "",
     val server1Headers: StreamHeaders = StreamHeaders(),
     val server2Headers: StreamHeaders = StreamHeaders(),
     val isLive: Boolean,
@@ -161,6 +162,8 @@ object FirestoreParsers {
         val server1Url = if (rawUrl1.isNotBlank()) rawUrl1 else rawUrl2
         val server2Url = if (rawUrl1.isNotBlank() && rawUrl2.isNotBlank() && rawUrl2 != rawUrl1) rawUrl2 else ""
         val websiteUrl = firstNonBlankString(data, "websiteUrl", "websiteLink", "webUrl", "website").trim().let { if (it.isBlank() || it.startsWith("http")) it else "https://" + it }
+        val rawPlayType = firstNonBlankString(data, "playType", "play_type", "sourceType").trim().lowercase()
+        val playType = when { rawPlayType == "website" || rawPlayType == "web" || rawPlayType == "website_link" -> "website"; rawPlayType == "m3u8" -> "m3u8"; websiteUrl.isNotBlank() -> "website"; else -> "m3u8" }
         val effectiveHeaders1 = if (rawUrl1.isNotBlank()) headers1 else headers2
         val effectiveHeaders2 = if (server2Url.isNotBlank()) headers2 else StreamHeaders()
 
@@ -249,6 +252,7 @@ object FirestoreParsers {
             server1Url = server1Url,
             server2Url = server2Url,
             websiteUrl = websiteUrl,
+            playType = playType,
             server1Headers = effectiveHeaders1,
             server2Headers = effectiveHeaders2,
             isLive = isLive,

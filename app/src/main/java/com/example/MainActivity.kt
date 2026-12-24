@@ -301,7 +301,7 @@ fun MaidaanLiveApp(
     CompositionLocalProvider(LocalImageRefreshToken provides uiState.imageRefreshNonce) {
         if (activeStream != null) {
             Box(modifier = Modifier.fillMaxSize()) {
-            if (activeStream.websiteUrl.isNotBlank() && activeStream.server1Url.isBlank() && activeStream.server2Url.isBlank()) {
+            if (activeStream.playType == "website" && activeStream.websiteUrl.isNotBlank()) {
 
                 WebsitePlayerScreen(stream = activeStream, onBack = { viewModel.closePlayer() })
 

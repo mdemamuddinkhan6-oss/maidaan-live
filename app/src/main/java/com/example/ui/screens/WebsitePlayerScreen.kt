@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,8 @@ private fun Context.findActivity(): Activity? {
     }
     return null
 }
+
+private val maidaanAutoplayJs = """(function(){try{var vids=[].slice.call(document.querySelectorAll('video'));var playing=false;vids.forEach(function(v){if(!v.paused&&!v.ended)playing=true;v.setAttribute('playsinline','');v.setAttribute('autoplay','');v.controls=true;var st=v.style;st.position='fixed';st.left='0';st.top='0';st.width='100vw';st.height='100vh';st.maxWidth='100vw';st.maxHeight='100vh';st.objectFit='contain';st.background='#000';st.zIndex='2147483646';var p=v.play();if(p&&p.catch){p.catch(function(){v.muted=true;var q=v.play();if(q&&q.catch)q.catch(function(){});});}});if(!vids.length){var fr=[].slice.call(document.querySelectorAll('iframe'));fr.sort(function(a,b){return (b.offsetWidth*b.offsetHeight)-(a.offsetWidth*a.offsetHeight);});if(fr.length&&fr[0].offsetWidth>200){var fs=fr[0].style;fs.position='fixed';fs.left='0';fs.top='0';fs.width='100vw';fs.height='100vh';fs.zIndex='2147483646';fs.background='#000';}}if(!playing){document.querySelectorAll('button,[role=button]').forEach(function(b){var t=((b.getAttribute('aria-label')||'')+' '+(b.className||'')).toLowerCase();if(t.indexOf('play')>=0&&t.indexOf('pause')<0){try{b.click();}catch(e){}}});}}catch(e){}})();"""
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -89,20 +92,21 @@ fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) {
             webViewRef = null
         }
     }
+    LaunchedEffect(webViewRef) { repeat(24) { delay(1500); webViewRef?.evaluateJavascript(maidaanAutoplayJs, null) } }
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
             TextButton(onClick = {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 onBack()
             }) { Text("Back", color = Color.White) }
-            Text(text = stream.title.ifBlank { "Live" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(top = 10.dp))
+            Text(text = stream.title.ifBlank { "Maidaan Live" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(top = 10.dp))
             TextButton(onClick = {
                 landscape = !landscape
                 activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }) { Text(if (landscape) "Portrait" else "Landscape", color = Color.White) }
             TextButton(onClick = { errorMessage = null; webViewRef?.reload() }) { Text("Reload", color = Color.White) }
         }
-        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (loading) { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text(text = "Maidaan Live - loading video...", color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         errorMessage?.let { msg ->
             Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF2A1215)).padding(12.dp)) {
                 Text(msg, color = Color.White, fontSize = 14.sp)
