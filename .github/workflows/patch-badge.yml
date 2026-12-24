@@ -19,7 +19,7 @@ jobs:
               p.write_text(s2); print('patched',path)
           def player(s):
               if 'import kotlinx.coroutines.delay' not in s:
-                  s=s.replace('import java.net.URLEncoder','import java.net.URLEncoder\nimport kotlinx.coroutines.delay',1)
+                  s=s.replace('package com.example.ui.screens','package com.example.ui.screens\nimport kotlinx.coroutines.delay',1)
               return s
           edit('app/src/main/java/com/example/ui/screens/WebsitePlayerScreen.kt',player)
           def main(s):
