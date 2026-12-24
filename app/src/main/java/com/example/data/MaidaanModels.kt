@@ -68,6 +68,10 @@ data class AppSettings(
     val bannerLinkUrl: String = "",
     val bannerStreamId: String = "",
     val isBannerActive: Boolean = false,
+    val youtubeUrl: String = "",
+    val instagramUrl: String = "",
+    val telegramUrl: String = "",
+    val whatsappUrl: String = "",
 )
 
 data class AppUpdateInfo(
