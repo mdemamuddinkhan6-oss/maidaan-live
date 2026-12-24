@@ -20,6 +20,7 @@ data class StreamItem(
     val thumbnailUrl: String,
     val server1Url: String,
     val server2Url: String,
+    val websiteUrl: String = "",
     val server1Headers: StreamHeaders = StreamHeaders(),
     val server2Headers: StreamHeaders = StreamHeaders(),
     val isLive: Boolean,
@@ -159,6 +160,7 @@ object FirestoreParsers {
 
         val server1Url = if (rawUrl1.isNotBlank()) rawUrl1 else rawUrl2
         val server2Url = if (rawUrl1.isNotBlank() && rawUrl2.isNotBlank() && rawUrl2 != rawUrl1) rawUrl2 else ""
+        val websiteUrl = firstNonBlankString(data, "websiteUrl", "websiteLink", "webUrl", "website").trim().let { if (it.isBlank() || it.startsWith("http")) it else "https://" + it }
         val effectiveHeaders1 = if (rawUrl1.isNotBlank()) headers1 else headers2
         val effectiveHeaders2 = if (server2Url.isNotBlank()) headers2 else StreamHeaders()
 
@@ -191,7 +193,7 @@ object FirestoreParsers {
                 isLive = false
                 isUpcoming = true
             }
-            server1Url.isNotBlank() -> {
+            server1Url.isNotBlank() || websiteUrl.isNotBlank() -> {
                 isLive = true
                 isUpcoming = false
             }
@@ -246,6 +248,7 @@ object FirestoreParsers {
             thumbnailUrl = thumbnailUrl,
             server1Url = server1Url,
             server2Url = server2Url,
+            websiteUrl = websiteUrl,
             server1Headers = effectiveHeaders1,
             server2Headers = effectiveHeaders2,
             isLive = isLive,

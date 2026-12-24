@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import com.example.ui.screens.WebsitePlayerScreen
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -300,7 +301,11 @@ fun MaidaanLiveApp(
     CompositionLocalProvider(LocalImageRefreshToken provides uiState.imageRefreshNonce) {
         if (activeStream != null) {
             Box(modifier = Modifier.fillMaxSize()) {
-            PlayerScreen(
+            if (activeStream.websiteUrl.isNotBlank() && activeStream.server1Url.isBlank() && activeStream.server2Url.isBlank()) {
+
+                WebsitePlayerScreen(stream = activeStream, onBack = { viewModel.closePlayer() })
+
+            } else PlayerScreen(
                 stream = activeStream,
                 isFavorite = activeStream.id in uiState.favoriteIds,
                 isReminderSet = activeStream.id in uiState.reminderIds,
