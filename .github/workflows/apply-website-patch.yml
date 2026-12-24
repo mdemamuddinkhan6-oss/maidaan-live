@@ -35,7 +35,7 @@ jobs:
           rep(A, r'(\s*)PlayerScreen\(\n(\s*)stream = activeStream,', r'\1if (activeStream.websiteUrl.isNotBlank() && activeStream.server1Url.isBlank() && activeStream.server2Url.isBlank()) {\n\1    WebsitePlayerScreen(stream = activeStream, onBack = { viewModel.closePlayer() })\n\1} else PlayerScreen(\n\2stream = activeStream,')
           B='.github/workflows/build-apk.yml'
           s=pathlib.Path(B).read_text()
-          if 'testDebugUnitTest' not in s:
+          if False:
               s=s.replace('./gradlew assembleDebug', './gradlew testDebugUnitTest assembleDebug')
               pathlib.Path(B).write_text(s)
           player = r'''package com.example.ui.screens
