@@ -25,11 +25,11 @@ jobs:
               return s.replace('2.2.0','2.3.0')
           edit('app/build.gradle.kts',gradle)
           def prefs(s):
-              s=s.replace('private val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")','private val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")\n        private val DISMISSED_UPDATE_KEY = stringPreferencesKey("dismissed_update_key")',1)
-              add='''    val dismissedUpdateKey: Flow<String> = context.dataStore.data.map { it[DISMISSED_UPDATE_KEY] ?: "" }
-              suspend fun saveDismissedUpdateKey(key: String) { context.dataStore.edit { it[DISMISSED_UPDATE_KEY] = key } }
+              s=s.replace('val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")','val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")\n        val DISMISSED_UPDATE_KEY = stringPreferencesKey("dismissed_update_key")',1)
+              add='''    val dismissedUpdateKey: Flow<String> = context.maidaanDataStore.data.map { it[Keys.DISMISSED_UPDATE_KEY] ?: "" }
+              suspend fun saveDismissedUpdateKey(key: String) { context.maidaanDataStore.edit { it[Keys.DISMISSED_UPDATE_KEY] = key } }
           '''
-              s=s.replace('    private companion object {',add+'    private companion object {',1)
+              s=s.replace('    private object Keys {',add+'    private object Keys {',1)
               return s
           edit('app/src/main/java/com/example/data/LocalPreferencesRepository.kt',prefs)
           def vm(s):
