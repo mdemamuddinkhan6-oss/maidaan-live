@@ -161,7 +161,8 @@ fun HomeScreen(
                     }
                 }
 
-                if (uiState.settings.announcement.isNotBlank()) {
+                item { val socials = listOf("YouTube" to uiState.settings.youtubeUrl, "Instagram" to uiState.settings.instagramUrl, "Telegram" to uiState.settings.telegramUrl, "WhatsApp" to uiState.settings.whatsappUrl).filter { it.second.isNotBlank() }; if (socials.isNotEmpty()) { Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { socials.forEach { (label, link) -> TextButton(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (link.startsWith("http")) link else "https://" + link))) } catch (e: Exception) {} }) { Text(label) } } } } }
+        if (uiState.settings.announcement.isNotBlank()) {
                     item(key = "announcement_banner") {
                         AnnouncementBanner(text = uiState.settings.announcement)
                     }

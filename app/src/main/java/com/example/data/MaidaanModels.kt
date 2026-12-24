@@ -71,6 +71,9 @@ data class AppSettings(
     val youtubeUrl: String = "",
     val instagramUrl: String = "",
     val telegramUrl: String = "",
+    val youtubeUrl: String = "",
+    val instagramUrl: String = "",
+    val whatsappUrl: String = "",
     val whatsappUrl: String = "",
 )
 

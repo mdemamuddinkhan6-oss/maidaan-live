@@ -143,7 +143,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     private var previousLiveAlertKeys = setOf<String>()
     private var lastSavedUpdateInfo: AppUpdateInfo? = null
 
-    init {
+    init { viewModelScope.launch { preferences.dismissedUpdateKey.collect { key -> _uiState.update { it.copy(dismissedUpdateKey = key) } } }
         viewModelScope.launch {
             OneSignalPushBridge.openAlertsCounter.collect { count ->
                 if (count > 0) {

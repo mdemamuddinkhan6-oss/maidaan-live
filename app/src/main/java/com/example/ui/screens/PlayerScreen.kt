@@ -1,4 +1,5 @@
 package com.example.ui.screens
+import androidx.media3.exoplayer.DefaultLoadControl
 
 import android.app.Activity
 import android.content.Context
@@ -402,7 +403,7 @@ fun PlayerScreen(
     }
 
     val exoPlayer = remember(context, defaultDataSourceFactory) {
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30000, 120000, 2500, 5000).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
             .build()
     }

@@ -26,10 +26,13 @@ class LocalPreferencesRepository(private val context: Context) {
         return now
     }
 
+    val dismissedUpdateKey: Flow<String> = context.maidaanDataStore.data.map { it[Keys.DISMISSED_UPDATE_KEY] ?: "" }
+    suspend fun saveDismissedUpdateKey(key: String) { context.maidaanDataStore.edit { it[Keys.DISMISSED_UPDATE_KEY] = key } }
     private object Keys {
         val FAVORITE_IDS = stringSetPreferencesKey("favorite_stream_ids")
         val REMINDER_IDS = stringSetPreferencesKey("reminder_stream_ids")
         val READ_NOTIFICATION_IDS = stringSetPreferencesKey("read_notification_ids")
+        val DISMISSED_UPDATE_KEY = stringPreferencesKey("dismissed_update_key")
         val SEEN_POPUP_IDS = stringSetPreferencesKey("seen_popup_notification_ids")
         val SEEN_SYSTEM_NOTIF_IDS = stringSetPreferencesKey("seen_system_notification_ids")
         val SEEN_LIVE_ALERT_KEYS = stringSetPreferencesKey("seen_live_stream_alert_keys")

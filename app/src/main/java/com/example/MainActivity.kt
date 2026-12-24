@@ -1,4 +1,6 @@
 package com.example
+import android.app.Activity
+import android.view.WindowManager
 import android.content.Context
 import android.app.NotificationManager
 
@@ -293,6 +295,7 @@ fun MaidaanLiveApp(
 
     val activeStream = uiState.activeStream
     val bannerWebsite = remember { mutableStateOf<Pair<String, String>?>(null) }
+    DisposableEffect(activeStream, bannerWebsite.value) { val window = (context as? Activity)?.window; if (activeStream != null || bannerWebsite.value != null) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } }
     val activePopup = uiState.activePopupNotification
 
     LaunchedEffect(activePopup?.id) {

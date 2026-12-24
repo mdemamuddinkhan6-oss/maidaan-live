@@ -1,8 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/maidaan_live_icon_1797965230383"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#00C853" android:pathData="M54,14 a40,40 0 1,0 0.1,0 Z"/>
+    <path android:fillColor="#04120D" android:pathData="M54,23 a31,31 0 1,0 0.1,0 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M45,38 L73,54 L45,70 Z"/>
+    <path android:fillColor="#FFD54F" android:pathData="M78,26 a6,6 0 1,0 0.1,0 Z"/>
+</vector>
