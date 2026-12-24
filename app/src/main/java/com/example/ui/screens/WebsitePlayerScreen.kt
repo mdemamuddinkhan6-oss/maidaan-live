@@ -57,7 +57,7 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private val maidaanAutoplayJs = """(function(){try{var vids=[].slice.call(document.querySelectorAll('video'));var playing=false;vids.forEach(function(v){if(!v.paused&&!v.ended)playing=true;v.setAttribute('playsinline','');v.setAttribute('autoplay','');v.controls=true;var st=v.style;st.position='fixed';st.left='0';st.top='0';st.width='100vw';st.height='100vh';st.maxWidth='100vw';st.maxHeight='100vh';st.objectFit='contain';st.background='#000';st.zIndex='2147483646';var p=v.play();if(p&&p.catch){p.catch(function(){v.muted=true;var q=v.play();if(q&&q.catch)q.catch(function(){});});}});if(!vids.length){var fr=[].slice.call(document.querySelectorAll('iframe'));fr.sort(function(a,b){return (b.offsetWidth*b.offsetHeight)-(a.offsetWidth*a.offsetHeight);});if(fr.length&&fr[0].offsetWidth>200){var fs=fr[0].style;fs.position='fixed';fs.left='0';fs.top='0';fs.width='100vw';fs.height='100vh';fs.zIndex='2147483646';fs.background='#000';}}if(!playing){document.querySelectorAll('button,[role=button]').forEach(function(b){var t=((b.getAttribute('aria-label')||'')+' '+(b.className||'')).toLowerCase();if(t.indexOf('play')>=0&&t.indexOf('pause')<0){try{b.click();}catch(e){}}});}}catch(e){}})();"""
+private val maidaanAutoplayJs = """(function(){try{window.open=function(){return null;};var vids=[].slice.call(document.querySelectorAll('video'));var playing=false;vids.forEach(function(v){if(!v.paused&&!v.ended)playing=true;v.setAttribute('playsinline','');v.setAttribute('autoplay','');v.controls=true;var st=v.style;st.position='fixed';st.left='0';st.top='0';st.width='100vw';st.height='100vh';st.maxWidth='100vw';st.maxHeight='100vh';st.objectFit='contain';st.background='#000';st.zIndex='2147483646';var p=v.play();if(p&&p.catch){p.catch(function(){v.muted=true;var q=v.play();if(q&&q.catch)q.catch(function(){});});}});if(!vids.length){var fr=[].slice.call(document.querySelectorAll('iframe'));fr.sort(function(a,b){return (b.offsetWidth*b.offsetHeight)-(a.offsetWidth*a.offsetHeight);});if(fr.length&&fr[0].offsetWidth>200){var fs=fr[0].style;fs.position='fixed';fs.left='0';fs.top='0';fs.width='100vw';fs.height='100vh';fs.zIndex='2147483646';fs.background='#000';}}if(!playing){document.querySelectorAll('button,[role=button]').forEach(function(b){var t=((b.getAttribute('aria-label')||'')+' '+(b.className||'')).toLowerCase();if(t.indexOf('play')>=0&&t.indexOf('pause')<0){try{b.click();}catch(e){}}});}}catch(e){}})();"""
 
 private val maidaanUnmuteJs = """(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});});document.querySelectorAll('button,[role=button]').forEach(function(b){var t=((b.getAttribute('aria-label')||'')+' '+(b.className||'')).toLowerCase();if(t.indexOf('unmute')>=0){try{b.click();}catch(e){}}});}catch(e){}})();"""
 
@@ -68,7 +68,7 @@ private fun WebsitePlayerContent(url: String, title: String, onBack: () -> Unit)
     val activity = remember(context) { context.findActivity() }
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var landscape by remember { mutableStateOf(false) }
+    var landscape by remember { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var customView by remember { mutableStateOf<View?>(null) }
     var customCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -96,17 +96,19 @@ private fun WebsitePlayerContent(url: String, title: String, onBack: () -> Unit)
         }
     }
     LaunchedEffect(webViewRef) { repeat(24) { delay(1500); webViewRef?.evaluateJavascript(maidaanAutoplayJs, null) } }
+    LaunchedEffect(Unit) { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; if (android.os.Build.VERSION.SDK_INT >= 30) { activity?.window?.insetsController?.hide(android.view.WindowInsets.Type.systemBars()) } }
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
             TextButton(onClick = {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 onBack()
             }) { Text("Back", color = Color.White) }
-            Text(text = title.ifBlank { "Maidaan Live" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(top = 10.dp))
+            Text(text = "", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(top = 10.dp))
             TextButton(onClick = {
                 landscape = !landscape
                 activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }) { Text(if (landscape) "Portrait" else "Landscape", color = Color.White) }
+            TextButton(onClick = { webViewRef?.evaluateJavascript(maidaanUnmuteJs, null) }) { Text("Sound On") }
             TextButton(onClick = { errorMessage = null; webViewRef?.reload() }) { Text("Reload", color = Color.White) }
         }
         if (loading) { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text(text = "Maidaan Live - loading video...", color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
@@ -131,7 +133,7 @@ private fun WebsitePlayerContent(url: String, title: String, onBack: () -> Unit)
                         settings.useWideViewPort = true
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
-                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         settings.userAgentString = settings.userAgentString.replace("; wv", "")
@@ -166,7 +168,8 @@ private fun WebsitePlayerContent(url: String, title: String, onBack: () -> Unit)
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
-                            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean { return false }
+                        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                                 customView = view
                                 customCallback = callback
                                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
