@@ -49,6 +49,7 @@ data class MaidaanUiState(
     val settings: AppSettings = AppSettings(),
     val updateInfo: AppUpdateInfo = AppUpdateInfo(),
     val updateDismissedForSession: Boolean = false,
+    val dismissedUpdateKey: String = "",
     val notifications: List<NotificationItem> = emptyList(),
     val notificationsState: ConnectionState = ConnectionState.LOADING,
     val favoriteIds: Set<String> = emptySet(),
@@ -105,6 +106,7 @@ private data class UiInteractionBundle(
     val isRefreshing: Boolean,
     val refreshFeedbackMessage: String?,
     val updateDismissedForSession: Boolean,
+    val dismissedUpdateKey: String,
     val imageRefreshNonce: Int,
 )
 
@@ -143,6 +145,7 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     private var previousLiveAlertKeys = setOf<String>()
     private var lastSavedUpdateInfo: AppUpdateInfo? = null
 
+    init {
         viewModelScope.launch {
             OneSignalPushBridge.openAlertsCounter.collect { count ->
                 if (count > 0) {
@@ -294,6 +297,8 @@ class MaidaanViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissOptionalUpdate() {
+        val info = uiState.value.updateInfo
+        viewModelScope.launch { prefs.saveDismissedUpdateKey(info.latestVersionCode.toString() + "|" + info.apkUrl) }
         updateDismissedForSession.value = true
     }
 

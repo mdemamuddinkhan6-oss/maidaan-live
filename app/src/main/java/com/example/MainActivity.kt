@@ -260,7 +260,7 @@ fun MaidaanLiveApp(
 
     // Check Update Gate BEFORE permission screen and main content
     val updateRequired = uiState.updateInfo.isUpdateRequired(BuildConfig.VERSION_CODE)
-    val shouldShowUpdateScreen = updateRequired && (uiState.updateInfo.forceUpdate || !uiState.updateDismissedForSession)
+    val shouldShowUpdateScreen = updateRequired && (uiState.updateInfo.forceUpdate || !uiState.updateDismissedForSession && uiState.dismissedUpdateKey != (uiState.updateInfo.latestVersionCode.toString() + "|" + uiState.updateInfo.apkUrl))
     if (shouldShowUpdateScreen) {
         UpdateScreen(
             updateInfo = uiState.updateInfo,

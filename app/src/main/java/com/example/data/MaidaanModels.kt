@@ -390,6 +390,10 @@ object FirestoreParsers {
                 bannerLinkUrl = linkUrl,
                 bannerStreamId = streamId,
                 isBannerActive = isActive,
+                youtubeUrl = firstNonBlankString(globalMerged, "youtubeUrl", "youtube"),
+                instagramUrl = firstNonBlankString(globalMerged, "instagramUrl", "instagram"),
+                telegramUrl = firstNonBlankString(globalMerged, "telegramUrl", "telegram"),
+                whatsappUrl = firstNonBlankString(globalMerged, "whatsappUrl", "whatsapp"),
             )
         }
 
@@ -415,6 +419,10 @@ object FirestoreParsers {
                 bannerLinkUrl = linkUrl,
                 bannerStreamId = streamId,
                 isBannerActive = imageUrl.isNotBlank(),
+                youtubeUrl = firstNonBlankString(globalMerged, "youtubeUrl", "youtube"),
+                instagramUrl = firstNonBlankString(globalMerged, "instagramUrl", "instagram"),
+                telegramUrl = firstNonBlankString(globalMerged, "telegramUrl", "telegram"),
+                whatsappUrl = firstNonBlankString(globalMerged, "whatsappUrl", "whatsapp"),
             )
         }
 
@@ -444,6 +452,10 @@ object FirestoreParsers {
             bannerLinkUrl = linkUrl,
             bannerStreamId = bannerStreamId,
             isBannerActive = isActive,
+                youtubeUrl = firstNonBlankString(globalMerged, "youtubeUrl", "youtube"),
+                instagramUrl = firstNonBlankString(globalMerged, "instagramUrl", "instagram"),
+                telegramUrl = firstNonBlankString(globalMerged, "telegramUrl", "telegram"),
+                whatsappUrl = firstNonBlankString(globalMerged, "whatsappUrl", "whatsapp"),
         )
     }
 
