@@ -25,7 +25,7 @@ jobs:
           M='app/src/main/java/com/example/data/MaidaanModels.kt'
           rep(M, r'(val server2Url: String,)', r'\1\n    val websiteUrl: String = "",')
           rep(M, r'^(.*val server2Url = if.*)$', r'\1\n        val websiteUrl = firstNonBlankString(data, "websiteUrl", "websiteLink", "webUrl", "website").trim().let { if (it.isBlank() || it.startsWith("http")) it else "https://" + it }')
-          rep(M, r'serverUrl1\.isNotBlank\(\) ->', 'serverUrl1.isNotBlank() || websiteUrl.isNotBlank() ->')
+          rep(M, r'server1Url\.isNotBlank\(\) ->', 'server1Url.isNotBlank() || websiteUrl.isNotBlank() ->')
           rep(M, r'(server2Url = server2Url,)', r'\1\n            websiteUrl = websiteUrl,')
           A='app/src/main/java/com/example/MainActivity.kt'
           s=pathlib.Path(A).read_text()
