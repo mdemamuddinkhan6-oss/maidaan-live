@@ -48,7 +48,7 @@ jobs:
           def home(s):
               social='''item { val socials = listOf("YouTube" to uiState.settings.youtubeUrl, "Instagram" to uiState.settings.instagramUrl, "Telegram" to uiState.settings.telegramUrl, "WhatsApp" to uiState.settings.whatsappUrl).filter { it.second.isNotBlank() }; if (socials.isNotEmpty()) { Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { socials.forEach { (label, link) -> TextButton(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (link.startsWith("http")) link else "https://" + link))) } catch (e: Exception) {} }) { Text(label) } } } } }
                   '''
-              s=re.sub(r'item \{\s*if \(announcement\.isNotBlank\(\)\)',social+'item { if (announcement.isNotBlank())',s,count=1)
+              s=s.replace('if (uiState.settings.announcement.isNotBlank()) {',social+'if (uiState.settings.announcement.isNotBlank()) {',1)
               return s
           edit('app/src/main/java/com/example/ui/screens/HomeScreen.kt',home)
           def main(s):
