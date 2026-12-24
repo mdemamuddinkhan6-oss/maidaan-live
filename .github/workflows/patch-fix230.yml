@@ -1,0 +1,31 @@
+name: Patch Fix230
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/patch-fix230.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply fixes
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          p=pathlib.Path('app/src/main/java/com/example/ui/screens/WebsitePlayerScreen.kt')
+          s=p.read_text()
+          s=re.sub(r'.*Tip: Tap Landscape.*\n','',s)
+          old='return scheme != "http" && scheme != "https"'
+          new='val host = request?.url?.host.orEmpty().lowercase()\n                        val adHosts = listOf("doubleclick","googlesyndication","popads","adsterra","propellerclick","exoclick","onclickads","popcash","adcash")\n                        return (scheme != "http" && scheme != "https") || adHosts.any { host.contains(it) }'
+          if old in s: s=s.replace(old,new)
+          else: print('MISS scheme')
+          p.write_text(s); print('done', 'Tip:' in s)
+          PY
+          rm .github/workflows/patch-fix230.yml
+          git config user.name github-actions[bot]
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add -A
+          git commit -m "Remove tip text and block ad hosts" || echo nochange
+          git push
