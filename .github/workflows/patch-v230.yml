@@ -44,7 +44,7 @@ jobs:
               s=s.replace('telegramUrl = firstNonBlankString(globalMerged, "telegramUrl", "telegram"),','telegramUrl = firstNonBlankString(globalMerged, "telegramUrl", "telegram"),\n                youtubeUrl = firstNonBlankString(globalMerged, "youtubeUrl", "youtube"),\n                instagramUrl = firstNonBlankString(globalMerged, "instagramUrl", "instagram"),\n                whatsappUrl = firstNonBlankString(globalMerged, "whatsappUrl", "whatsapp"),')
               s=s.replace('telegramUrl = "",','telegramUrl = "", youtubeUrl = "", instagramUrl = "", whatsappUrl = "",')
               return s
-          edit('app/src/main/java/com/example/data/MaidaanModels.kt',models)
+          edit('app/src/main/java/com/example/data/MaidaanModels.kt',models,required=False)
           def home(s):
               social='''item { val socials = listOf("YouTube" to uiState.settings.youtubeUrl, "Instagram" to uiState.settings.instagramUrl, "Telegram" to uiState.settings.telegramUrl, "WhatsApp" to uiState.settings.whatsappUrl).filter { it.second.isNotBlank() }; if (socials.isNotEmpty()) { Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { socials.forEach { (label, link) -> TextButton(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (link.startsWith("http")) link else "https://" + link))) } catch (e: Exception) {} }) { Text(label) } } } } }
                   '''
