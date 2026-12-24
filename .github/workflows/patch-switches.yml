@@ -34,9 +34,9 @@ jobs:
               return s
           edit('app/src/main/java/com/example/data/MaidaanModels.kt',models)
           def home(s):
-              s=s.replace('onRefresh: () -> Unit,','onRefresh: () -> Unit,\n    onOpenWebsite: (String, String) -> Unit = { _, _ -> },',1)
-              pat=re.compile(r'if \(!bannerLinkUrl\.isNullOrBlank\(\)\) \{.*?\} else if \(!bannerStreamId\.isNullOrBlank\(\)\) \{',re.S)
-              s=pat.sub('if (!bannerStreamId.isNullOrBlank()) { onWatchStream(bannerStreamId) } else if (!bannerLinkUrl.isNullOrBlank()) { onOpenWebsite(bannerLinkUrl, bannerTitle ?: "Maidaan Live") } else if (!bannerStreamId.isNullOrBlank()) {',s,count=1)
+              s=s.replace('onRefresh: () -> Unit = {},','onRefresh: () -> Unit,\n    onOpenWebsite: (String, String) -> Unit = { _, _ -> },',1)
+              pat=re.compile(r'val onBannerClick.*?else -> null\s*\}',re.S)
+              s=pat.sub('val onBannerClick: (() -> Unit)? = when { !bannerStreamId.isNullOrBlank() -> ({ onWatchStream(bannerStreamId) }); !bannerLinkUrl.isNullOrBlank() -> ({ onOpenWebsite(bannerLinkUrl, "Maidaan Live") }); else -> null }',s,count=1)
               return s
           edit('app/src/main/java/com/example/ui/screens/HomeScreen.kt',home)
           def main(s):
