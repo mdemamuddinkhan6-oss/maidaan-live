@@ -1,0 +1,33 @@
+name: Patch Fix Context
+on:
+  push:
+    paths: ['.github/workflows/patch-fix-context.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('app/src/main/java/com/example/MainActivity.kt')
+          s=p.read_text()
+          add=''
+          if 'import android.content.Context' not in s: add+='import android.content.Context\n'
+          if 'import android.app.NotificationManager' not in s: add+='import android.app.NotificationManager\n'
+          if add:
+              lines=s.split('\n')
+              lines.insert(1,add.rstrip())
+              p.write_text('\n'.join(lines))
+          pathlib.Path('.github/workflows/patch-fix-context.yml').unlink()
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Add Context and NotificationManager imports"
+          git push
