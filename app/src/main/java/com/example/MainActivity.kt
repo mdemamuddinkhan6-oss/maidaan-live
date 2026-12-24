@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() { super.onResume(); (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancelAll() }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -210,6 +212,7 @@ fun MaidaanLiveApp(
         }
     }
 
+    LaunchedEffect(uiState.activeTab) { if (uiState.activeTab == AppTab.NOTIFICATIONS) { viewModel.markAllNotificationsRead(); (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancelAll() } }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
