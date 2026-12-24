@@ -39,7 +39,7 @@ jobs:
               if not done: return s
               s=s.replace('websiteUrl = websiteUrl,','websiteUrl = websiteUrl,\n            playType = playType,',1)
               return s
-          edit('app/src/main/java/com/example/data/FirebaseProvider.kt',parser)
+          edit('app/src/main/java/com/example/data/MaidaanModels.kt',parser)
           def main(s):
               old='if (activeStream.websiteUrl.isNotBlank() && activeStream.server1Url.isBlank() && activeStream.server2Url.isBlank())'
               return s.replace(old,'if (activeStream.playType == "website" && activeStream.websiteUrl.isNotBlank())',1)
