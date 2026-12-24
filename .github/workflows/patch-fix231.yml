@@ -1,0 +1,55 @@
+name: Patch Fix231
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/patch-fix231.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply fixes
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          NL=chr(10)
+          # Models: dedupe social fields, parse them
+          p=pathlib.Path('app/src/main/java/com/example/data/MaidaanModels.kt'); s=p.read_text()
+          for f in ['youtubeUrl','instagramUrl','telegramUrl','whatsappUrl']:
+              line='    val '+f+': String = "",'
+              first=s.find(line)
+              if first>=0:
+                  second=s.find(line, first+len(line))
+                  if second>=0: s=s[:second]+s[second+len(line)+1:]
+          old='socialChannels = parseSocialChannels(globalMerged),'
+          new=old+NL+'                youtubeUrl = stringValue(globalMerged, "youtubeUrl", "youtube"),'+NL+'                instagramUrl = stringValue(globalMerged, "instagramUrl", "instagram"),'+NL+'                telegramUrl = stringValue(globalMerged, "telegramUrl", "telegram"),'+NL+'                whatsappUrl = stringValue(globalMerged, "whatsappUrl", "whatsapp"),'
+          if 'youtubeUrl = stringValue' not in s: s=s.replace(old,new)
+          p.write_text(s); print('models')
+          # Home: remove duplicate context val in social line
+          p=pathlib.Path('app/src/main/java/com/example/ui/screens/HomeScreen.kt'); lines=p.read_text().split(NL)
+          for i,l in enumerate(lines):
+              if 'val socials' in l:
+                  lines[i]=l.replace('val context = LocalContext.current;','').replace('val context = LocalContext.current','')
+          p.write_text(NL.join(lines)); print('home')
+          # ViewModel: update popup once per version/link
+          p=pathlib.Path('app/src/main/java/com/example/ui/MaidaanViewModel.kt'); s=p.read_text()
+          s=NL.join([l for l in s.split(NL) if 'preferences.dismissedUpdateKey' not in l])
+          if 'val dismissedUpdateKey' not in s:
+              s=s.replace('val updateDismissed: Boolean = false,','val updateDismissed: Boolean = false,'+NL+'    val dismissedUpdateKey: String = "",',1)
+          s=s.replace('settings.apkUrl.isNotBlank() && !updateDismissed','settings.apkUrl.isNotBlank() && !updateDismissed && dismissedUpdateKey != (settings.latestVersionCode.toString() + "|" + settings.apkUrl)',1)
+          old='fun dismissUpdate() { _uiState.update { it.copy(updateDismissed = true) } }'
+          new='fun dismissUpdate() { val key = _uiState.value.settings.latestVersionCode.toString() + "|" + _uiState.value.settings.apkUrl; _uiState.update { it.copy(updateDismissed = true, dismissedUpdateKey = key) }; viewModelScope.launch { prefs.saveDismissedUpdateKey(key) } }'
+          if old in s: s=s.replace(old,new,1)
+          else: print('MISS dismiss')
+          if 'prefs.dismissedUpdateKey.collect' not in s:
+              s=s.replace('init {'+NL+'        observeStreams()','init {'+NL+'        viewModelScope.launch { prefs.dismissedUpdateKey.collect { key -> _uiState.update { it.copy(dismissedUpdateKey = key) } } }'+NL+'        observeStreams()',1)
+          p.write_text(s); print('vm')
+          PY
+          rm .github/workflows/patch-fix231.yml
+          git config user.name github-actions[bot]
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add -A
+          git commit -m "Fix duplicates, social parse, update popup once" || echo nochange
+          git push
