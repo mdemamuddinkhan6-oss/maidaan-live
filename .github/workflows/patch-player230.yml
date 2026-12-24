@@ -1,0 +1,40 @@
+name: Patch Player230
+on:
+  push:
+    paths: ['.github/workflows/patch-player230.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          p=pathlib.Path('app/src/main/java/com/example/ui/screens/WebsitePlayerScreen.kt')
+          s=p.read_text()
+          s=s.replace('var landscape by remember { mutableStateOf(false) }','var landscape by remember { mutableStateOf(true) }',1)
+          s=s.replace('text = title.ifBlank { "Maidaan Live" }','text = ""',1)
+          s=s.replace('text = "Rotate your phone for full screen. Tap Sound On if you cannot hear the video."','text = ""',1)
+          s=s.replace('javaScriptCanOpenWindowsAutomatically = true','javaScriptCanOpenWindowsAutomatically = false',1)
+          s=s.replace('setSupportMultipleWindows(true)','setSupportMultipleWindows(false)',1)
+          s=s.replace('(function(){try{var vids','(function(){try{window.open=function(){return null;};var vids',1)
+          s=s.replace('return !(scheme == "http" || scheme == "https")','val host = targetUrl.substringAfter("://").substringBefore("/").lowercase(); val adHosts = listOf("doubleclick", "googlesyndication", "popads", "adsterra", "propellerclick", "exoclick", "onclickads", "popcash", "adcash"); return !(scheme == "http" || scheme == "https") || adHosts.any { host.contains(it) }',1)
+          s=s.replace('override fun onShowCustomView(view: View, callback: CustomViewCallback) {','override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean { return false }\n                        override fun onShowCustomView(view: View, callback: CustomViewCallback) {',1)
+          anchor='Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {'
+          eff='LaunchedEffect(Unit) { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; if (android.os.Build.VERSION.SDK_INT >= 30) { activity?.window?.insetsController?.hide(android.view.WindowInsets.Type.systemBars()) } }\n    '
+          s=s.replace(anchor,eff+anchor,1)
+          if 'Sound On' not in s:
+              s=s.replace('TextButton(onClick = { errorMessage = null; webViewRef?.reload() })','TextButton(onClick = { webViewRef?.evaluateJavascript(maidaanUnmuteJs, null) }) { Text("Sound On") }\n            TextButton(onClick = { errorMessage = null; webViewRef?.reload() })',1)
+          p.write_text(s)
+          pathlib.Path('.github/workflows/patch-player230.yml').unlink()
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Auto fullscreen website player, hide title, block popups and ads"
+          git push
