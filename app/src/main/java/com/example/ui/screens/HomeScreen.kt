@@ -59,7 +59,7 @@ fun HomeScreen(
     onToggleReminder: (String) -> Unit,
     onSeeAllLive: () -> Unit,
     onSearchQueryChange: (String) -> Unit = {},
-    onRefresh: () -> Unit,
+    onRefresh: () -> Unit = {},
     onOpenWebsite: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
