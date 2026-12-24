@@ -287,6 +287,7 @@ fun MaidaanLiveApp(
     }
 
     val activeStream = uiState.activeStream
+    val bannerWebsite = remember { mutableStateOf<Pair<String, String>?>(null) }
     val activePopup = uiState.activePopupNotification
 
     LaunchedEffect(activePopup?.id) {
@@ -299,7 +300,7 @@ fun MaidaanLiveApp(
     }
 
     CompositionLocalProvider(LocalImageRefreshToken provides uiState.imageRefreshNonce) {
-        if (activeStream != null) {
+        if (bannerWebsite.value != null) { WebsitePlayerScreen(url = bannerWebsite.value!!.first, title = bannerWebsite.value!!.second, onBack = { bannerWebsite.value = null }) } else if (activeStream != null) {
             Box(modifier = Modifier.fillMaxSize()) {
             if (activeStream.playType == "website" && activeStream.websiteUrl.isNotBlank()) {
 
@@ -465,6 +466,7 @@ fun MaidaanLiveApp(
                             onSeeAllLive = { viewModel.selectTab(MainTab.LIVE) },
                             onSearchQueryChange = { viewModel.updateSearchQuery(it) },
                             onRefresh = { viewModel.refreshAll() },
+                    onOpenWebsite = { url, title -> bannerWebsite.value = url to title },
                         )
                         MainTab.LIVE -> LiveScreen(
                             uiState = uiState,

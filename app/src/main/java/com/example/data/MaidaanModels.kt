@@ -22,6 +22,8 @@ data class StreamItem(
     val server2Url: String,
     val websiteUrl: String = "",
     val playType: String = "",
+    val websiteEnabled: Boolean = true,
+    val m3u8Enabled: Boolean = true,
     val server1Headers: StreamHeaders = StreamHeaders(),
     val server2Headers: StreamHeaders = StreamHeaders(),
     val isLive: Boolean,
@@ -163,7 +165,10 @@ object FirestoreParsers {
         val server2Url = if (rawUrl1.isNotBlank() && rawUrl2.isNotBlank() && rawUrl2 != rawUrl1) rawUrl2 else ""
         val websiteUrl = firstNonBlankString(data, "websiteUrl", "websiteLink", "webUrl", "website").trim().let { if (it.isBlank() || it.startsWith("http")) it else "https://" + it }
         val rawPlayType = firstNonBlankString(data, "playType", "play_type", "sourceType").trim().lowercase()
-        val playType = when { rawPlayType == "website" || rawPlayType == "web" || rawPlayType == "website_link" -> "website"; rawPlayType == "m3u8" -> "m3u8"; websiteUrl.isNotBlank() -> "website"; else -> "m3u8" }
+        val websiteEnabled = (data["websiteEnabled"] as? Boolean) ?: true
+        val m3u8Enabled = (data["m3u8Enabled"] as? Boolean) ?: true
+        val hasM3u8 = server1Url.isNotBlank() || server2Url.isNotBlank()
+        val playType = when { websiteUrl.isNotBlank() && websiteEnabled && rawPlayType == "website" -> "website"; hasM3u8 && m3u8Enabled && rawPlayType == "m3u8" -> "m3u8"; websiteUrl.isNotBlank() && websiteEnabled && (!m3u8Enabled || !hasM3u8) -> "website"; hasM3u8 && m3u8Enabled && (!websiteEnabled || websiteUrl.isBlank()) -> "m3u8"; websiteUrl.isNotBlank() && websiteEnabled -> "website"; hasM3u8 -> "m3u8"; websiteUrl.isNotBlank() -> "website"; else -> "m3u8" }
         val effectiveHeaders1 = if (rawUrl1.isNotBlank()) headers1 else headers2
         val effectiveHeaders2 = if (server2Url.isNotBlank()) headers2 else StreamHeaders()
 
@@ -253,6 +258,8 @@ object FirestoreParsers {
             server2Url = server2Url,
             websiteUrl = websiteUrl,
             playType = playType,
+            websiteEnabled = websiteEnabled,
+            m3u8Enabled = m3u8Enabled,
             server1Headers = effectiveHeaders1,
             server2Headers = effectiveHeaders2,
             isLive = isLive,

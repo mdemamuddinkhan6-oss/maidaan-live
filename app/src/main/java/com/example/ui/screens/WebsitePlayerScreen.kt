@@ -58,9 +58,11 @@ private fun Context.findActivity(): Activity? {
 
 private val maidaanAutoplayJs = """(function(){try{var vids=[].slice.call(document.querySelectorAll('video'));var playing=false;vids.forEach(function(v){if(!v.paused&&!v.ended)playing=true;v.setAttribute('playsinline','');v.setAttribute('autoplay','');v.controls=true;var st=v.style;st.position='fixed';st.left='0';st.top='0';st.width='100vw';st.height='100vh';st.maxWidth='100vw';st.maxHeight='100vh';st.objectFit='contain';st.background='#000';st.zIndex='2147483646';var p=v.play();if(p&&p.catch){p.catch(function(){v.muted=true;var q=v.play();if(q&&q.catch)q.catch(function(){});});}});if(!vids.length){var fr=[].slice.call(document.querySelectorAll('iframe'));fr.sort(function(a,b){return (b.offsetWidth*b.offsetHeight)-(a.offsetWidth*a.offsetHeight);});if(fr.length&&fr[0].offsetWidth>200){var fs=fr[0].style;fs.position='fixed';fs.left='0';fs.top='0';fs.width='100vw';fs.height='100vh';fs.zIndex='2147483646';fs.background='#000';}}if(!playing){document.querySelectorAll('button,[role=button]').forEach(function(b){var t=((b.getAttribute('aria-label')||'')+' '+(b.className||'')).toLowerCase();if(t.indexOf('play')>=0&&t.indexOf('pause')<0){try{b.click();}catch(e){}}});}}catch(e){}})();"""
 
+private val maidaanUnmuteJs = """(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});});document.querySelectorAll('button,[role=button]').forEach(function(b){var t=((b.getAttribute('aria-label')||'')+' '+(b.className||'')).toLowerCase();if(t.indexOf('unmute')>=0){try{b.click();}catch(e){}}});}catch(e){}})();"""
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) {
+private fun WebsitePlayerContent(url: String, title: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var loading by remember { mutableStateOf(true) }
@@ -99,7 +101,7 @@ fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 onBack()
             }) { Text("Back", color = Color.White) }
-            Text(text = stream.title.ifBlank { "Maidaan Live" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(top = 10.dp))
+            Text(text = title.ifBlank { "Maidaan Live" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(top = 10.dp))
             TextButton(onClick = {
                 landscape = !landscape
                 activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -110,7 +112,7 @@ fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) {
         errorMessage?.let { msg ->
             Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF2A1215)).padding(12.dp)) {
                 Text(msg, color = Color.White, fontSize = 14.sp)
-                Button(onClick = { errorMessage = null; webViewRef?.loadUrl(stream.websiteUrl) }) { Text("Try again") }
+                Button(onClick = { errorMessage = null; webViewRef?.loadUrl(url) }) { Text("Try again") }
             }
         }
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
@@ -174,7 +176,7 @@ fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) {
                                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             }
                         }
-                        loadUrl(stream.websiteUrl)
+                        loadUrl(url)
                     }
                     webViewRef = webView
                     container.addView(webView)
@@ -200,3 +202,9 @@ fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) {
         Text("Tip: rotate your phone or tap Landscape for a bigger video. If the video does not start, this website may block in-app playback.", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(10.dp))
     }
 }
+
+@Composable
+fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) { WebsitePlayerContent(url = stream.websiteUrl, title = stream.title, onBack = onBack) }
+
+@Composable
+fun WebsitePlayerScreen(url: String, title: String, onBack: () -> Unit) { WebsitePlayerContent(url = url, title = title, onBack = onBack) }

@@ -59,7 +59,8 @@ fun HomeScreen(
     onToggleReminder: (String) -> Unit,
     onSeeAllLive: () -> Unit,
     onSearchQueryChange: (String) -> Unit = {},
-    onRefresh: () -> Unit = {},
+    onRefresh: () -> Unit,
+    onOpenWebsite: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -72,20 +73,7 @@ fun HomeScreen(
     val bannerStreamId = uiState.settings.bannerStreamId
         .takeIf { id -> id.isNotBlank() && uiState.streams.any { it.id == id } }
 
-    val onBannerClick: (() -> Unit)? = when {
-        bannerLinkUrl.startsWith("http://", ignoreCase = true) ||
-            bannerLinkUrl.startsWith("https://", ignoreCase = true) -> {
-            {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(bannerLinkUrl)))
-                }
-            }
-        }
-        bannerStreamId != null -> {
-            { onWatchStream(bannerStreamId) }
-        }
-        else -> null
-    }
+    val onBannerClick: (() -> Unit)? = when { !bannerStreamId.isNullOrBlank() -> ({ onWatchStream(bannerStreamId) }); !bannerLinkUrl.isNullOrBlank() -> ({ onOpenWebsite(bannerLinkUrl, "Maidaan Live") }); else -> null }
 
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,

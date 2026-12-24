@@ -34,4 +34,13 @@ class WebsiteLinkParserTest {
         val item = FirestoreParsers.parseStreamData("c", mapOf("title" to "T", "server1Url" to "https://example.com/a.m3u8", "websiteUrl" to "https://example.com/live", "playType" to "m3u8", "status" to "LIVE"))!!
         assertEquals("m3u8", item.playType)
     }
+
+    @Test fun websiteOffFallsBackToM3u8() {
+        val item = FirestoreParsers.parseStreamData("d", mapOf("title" to "T", "server1Url" to "https://example.com/a.m3u8", "websiteUrl" to "https://example.com/live", "websiteEnabled" to false, "status" to "LIVE"))!!
+        assertEquals("m3u8", item.playType)
+    }
+    @Test fun m3u8OffFallsBackToWebsite() {
+        val item = FirestoreParsers.parseStreamData("e", mapOf("title" to "T", "server1Url" to "https://example.com/a.m3u8", "websiteUrl" to "https://example.com/live", "m3u8Enabled" to false, "status" to "LIVE"))!!
+        assertEquals("website", item.playType)
+    }
 }

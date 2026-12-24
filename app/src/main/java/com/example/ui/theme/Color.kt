@@ -2,14 +2,14 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val ObsidianBg = Color(0xFF070B14)
+val ObsidianBg = Color(0xFF04120D)
 val PitchSurface = Color(0xFF0F172A)
 val CardSurface = Color(0xFF152036)
 val ElevatedSurface = Color(0xFF1D2B45)
 val BorderHairline = Color(0xFF263656)
 
-val EmeraldPrimary = Color(0xFF10B981)
-val EmeraldGlow = Color(0xFF34D399)
+val EmeraldPrimary = Color(0xFF00C853)
+val EmeraldGlow = Color(0xFF69F0AE)
 val EmeraldDark = Color(0xFF064E3B)
 
 val LiveCrimson = Color(0xFFEF4444)
