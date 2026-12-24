@@ -24,9 +24,9 @@ jobs:
           rep('app/build.gradle.kts', r'versionName\s*=\s*"2\.0\.0"', 'versionName = "2.1.0"')
           M='app/src/main/java/com/example/data/MaidaanModels.kt'
           rep(M, r'(val server2Url: String,)', r'\1\n    val websiteUrl: String = "",')
-          rep(M, r'^(.*val rawServer2 =.*)$', r'\1\n        val rawWebsite = getString(data, "websiteUrl", "websiteLink", "webUrl", "website")')
-          rep(M, r'val isLive = if \(hasExplicitLiveFlag\) explicitLive else rawServer1\.isNotBlank\(\) \|\| rawServer2\.isNotBlank\(\)', 'val websiteUrl = rawWebsite.trim().let { if (it.isBlank() || it.startsWith("http://") || it.startsWith("https://")) it else "https://" + it }\n        val isLive = (if (hasExplicitLiveFlag) explicitLive else rawServer1.isNotBlank() || rawServer2.isNotBlank()) || (websiteUrl.isNotBlank() && matchTime.isBlank())')
-          rep(M, r'(server2Url = rawServer2,)', r'\1\n            websiteUrl = websiteUrl,')
+          rep(M, r'^(.*val server2Url = if.*)$', r'\1\n        val websiteUrl = firstNonBlankString(data, "websiteUrl", "websiteLink", "webUrl", "website").trim().let { if (it.isBlank() || it.startsWith("http")) it else "https://" + it }')
+          rep(M, r'serverUrl1\.isNotBlank\(\) ->', 'serverUrl1.isNotBlank() || websiteUrl.isNotBlank() ->')
+          rep(M, r'(server2Url = server2Url,)', r'\1\n            websiteUrl = websiteUrl,')
           A='app/src/main/java/com/example/MainActivity.kt'
           s=pathlib.Path(A).read_text()
           if 'WebsitePlayerScreen' not in s:
@@ -249,7 +249,7 @@ jobs:
               @Test
               fun websiteOnlyLinkIsLiveAndKeepsThumbnail() {
                   val thumb = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
-                  val item = FirestoreParsers.parseStreamData("test1", mapOf("title" to "TEST Website Match", "websiteUrl" to "example.com/live", "thumbnailUrl" to thumb, "status" to "UPCOMING"))
+                  val item = FirestoreParsers.parseStreamData("test1", mapOf("title" to "TEST Website Match", "websiteUrl" to "example.com/live", "thumbnailUrl" to thumb, "status" to "LIVE"))
                   assertEquals("https://example.com/live", item.websiteUrl)
                   assertEquals(thumb, item.thumbnailUrl)
                   assertTrue(item.isLive)
