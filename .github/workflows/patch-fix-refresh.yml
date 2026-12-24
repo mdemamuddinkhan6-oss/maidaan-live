@@ -1,0 +1,28 @@
+name: Patch Fix Refresh
+on:
+  push:
+    paths: ['.github/workflows/patch-fix-refresh.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('app/src/main/java/com/example/ui/screens/HomeScreen.kt')
+          s=p.read_text()
+          s=s.replace('onRefresh: () -> Unit,','onRefresh: () -> Unit = {},',1)
+          p.write_text(s)
+          pathlib.Path('.github/workflows/patch-fix-refresh.yml').unlink()
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Restore onRefresh default value"
+          git push
