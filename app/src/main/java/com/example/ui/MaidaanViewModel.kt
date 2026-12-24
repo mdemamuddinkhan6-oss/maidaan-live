@@ -106,7 +106,6 @@ private data class UiInteractionBundle(
     val isRefreshing: Boolean,
     val refreshFeedbackMessage: String?,
     val updateDismissedForSession: Boolean,
-    val dismissedUpdateKey: String,
     val imageRefreshNonce: Int,
 )
 
