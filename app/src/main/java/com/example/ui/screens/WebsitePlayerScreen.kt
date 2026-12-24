@@ -142,7 +142,9 @@ private fun WebsitePlayerContent(url: String, title: String, onBack: () -> Unit)
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 val scheme = request.url.scheme?.lowercase()
-                                return scheme != "http" && scheme != "https"
+                                val host = request?.url?.host.orEmpty().lowercase()
+                        val adHosts = listOf("doubleclick","googlesyndication","popads","adsterra","propellerclick","exoclick","onclickads","popcash","adcash")
+                        return (scheme != "http" && scheme != "https") || adHosts.any { host.contains(it) }
                             }
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { loading = true }
                             override fun onPageFinished(view: WebView, url: String) {
