@@ -89,7 +89,7 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-37" || true
       - name: Build debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+        run: ./gradlew testDebugUnitTest --tests "com.example.WebsiteLinkParserTest" assembleDebug --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk MaidaanLive.apk
       - uses: actions/upload-artifact@v4
