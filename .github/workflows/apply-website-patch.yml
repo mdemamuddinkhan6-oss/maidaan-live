@@ -23,7 +23,7 @@ jobs:
           rep('app/build.gradle.kts', r'versionCode\s*=\s*10', 'versionCode = 11')
           rep('app/build.gradle.kts', r'versionName\s*=\s*"2\.0\.0"', 'versionName = "2.1.0"')
           M='app/src/main/java/com/example/data/MaidaanModels.kt'
-          rep(M, r'(val server2Url: String = "",)', r'\1\n    val websiteUrl: String = "",')
+          rep(M, r'(val server2Url: String,)', r'\1\n    val websiteUrl: String = "",')
           rep(M, r'^(.*val rawServer2 =.*)$', r'\1\n        val rawWebsite = getString(data, "websiteUrl", "websiteLink", "webUrl", "website")')
           rep(M, r'val isLive = if \(hasExplicitLiveFlag\) explicitLive else rawServer1\.isNotBlank\(\) \|\| rawServer2\.isNotBlank\(\)', 'val websiteUrl = rawWebsite.trim().let { if (it.isBlank() || it.startsWith("http://") || it.startsWith("https://")) it else "https://" + it }\n        val isLive = (if (hasExplicitLiveFlag) explicitLive else rawServer1.isNotBlank() || rawServer2.isNotBlank()) || (websiteUrl.isNotBlank() && matchTime.isBlank())')
           rep(M, r'(server2Url = rawServer2,)', r'\1\n            websiteUrl = websiteUrl,')
