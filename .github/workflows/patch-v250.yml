@@ -1,0 +1,38 @@
+name: Patch v2.5.0
+on:
+  push:
+    paths: ['.github/workflows/patch-v250.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply automatic player update
+        run: |
+          python3 <<'PY'
+          import pathlib, re
+          nl=chr(10)
+          g=pathlib.Path('app/build.gradle.kts'); s=g.read_text()
+          s=re.sub(r'versionCode\s*=\s*\d+','versionCode = 15',s)
+          s=re.sub(r'versionName\s*=\s*"[^"]+"','versionName = "2.5.0"',s)
+          g.write_text(s)
+          p=pathlib.Path('app/src/main/java/com/example/ui/screens/WebsitePlayerScreen.kt')
+          s=p.read_text()
+          js=r'''private const val ENHANCE_JS="""(function(){try{if(window.__mlAuto)return;window.__mlAuto=1;document.documentElement.style.background='#000';if(document.body){document.body.style.background='#000';document.body.style.overflow='hidden';document.body.style.margin='0';}var st=document.createElement('style');st.textContent='video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483646!important}';(document.head||document.documentElement).appendChild(st);function playBtn(){var els=document.querySelectorAll('button,[role=button],.play-button,.play-btn,.vjs-big-play-button,.plyr__control--overlaid');for(var i=0;i<els.length;i++){var e=els[i];var t=((e.getAttribute('aria-label')||'')+' '+(e.className||'')+' '+(e.textContent||'')).toLowerCase();if(t.indexOf('play')>=0&&e.offsetParent!==null){try{e.click();}catch(x){}}}}function fix(){var vs=document.querySelectorAll('video');if(!vs.length){playBtn();return;}vs.forEach(function(v){v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');v.removeAttribute('muted');v.volume=1;if(v.paused){v.muted=false;var pr=v.play();if(pr&&pr.catch){pr.catch(function(){playBtn();v.muted=true;var q=v.play();if(q&&q.then){q.then(function(){setTimeout(function(){v.muted=false;v.volume=1;},400);});}});}}else{v.muted=false;}if(!v.__mlFs){v.__mlFs=1;try{var f=v.requestFullscreen&&v.requestFullscreen();if(f&&f.catch)f.catch(function(){});}catch(x){}}});}fix();setInterval(fix,800);document.addEventListener('DOMContentLoaded',fix);}catch(e){}})();"""'''
+          s=re.sub(r'^private const val ENHANCE_JS=.*$',lambda m: js,s,flags=re.M)
+          s=s.replace('override fun onPageFinished','override fun onPageStarted(view:WebView,u:String?,favicon:android.graphics.Bitmap?){view.evaluateJavascript(ENHANCE_JS,null)}'+nl+'                              override fun onPageFinished')
+          s=s.replace('keepScreenOn=true','keepScreenOn=true'+nl+'                          setOnKeyListener { _, keyCode, event -> if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) { onBack(); true } else false }',1)
+          s=s.replace('Text("Sound On")','Text("Sound On", fontSize = 20.sp)')
+          if 'import androidx.compose.ui.unit.sp' not in s:
+              s=s.replace('import androidx.compose.ui.unit.dp','import androidx.compose.ui.unit.dp'+nl+'import androidx.compose.ui.unit.sp')
+          p.write_text(s)
+          print('patched v2.5.0')
+          PY
+          rm .github/workflows/patch-v250.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Maidaan Live v2.5.0 automatic fullscreen sound player"
+          git push
