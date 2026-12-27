@@ -37,6 +37,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.ByteArrayInputStream
 import java.net.URI
+import com.example.data.StreamItem
 
 object AdBlocker {
     private val hosts=listOf("doubleclick.net","googlesyndication.com","googleadservices.com","adservice.google.com","popads.net","popcash.net","propellerads.com","adsterra.com","exoclick.com","juicyads.com","trafficjunky.net","hilltopads.net","clickadu.com","adnxs.com","taboola.com","outbrain.com","mgid.com","revcontent.com","amazon-adsystem.com","criteo.com","smartadserver.com","yieldmo.com","teads.tv","bidswitch.net","openx.net","pubmatic.com","rubiconproject.com")
@@ -117,3 +118,6 @@ fun WebsitePlayerScreen(title:String,url:String,onBack:()->Unit){
         Button(onClick={webView?.evaluateJavascript(SOUND_JS,null);webView?.evaluateJavascript(ENHANCE_JS,null)},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp)){Text("Sound On")}
     }
 }
+
+@Composable
+fun WebsitePlayerScreen(stream: StreamItem, onBack: () -> Unit) { WebsitePlayerScreen(title = stream.title, url = stream.websiteUrl, onBack = onBack) }
