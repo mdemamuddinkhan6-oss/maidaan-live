@@ -8,7 +8,7 @@ val CardSurface = Color(0xFF152036)
 val ElevatedSurface = Color(0xFF1D2B45)
 val BorderHairline = Color(0xFF263656)
 
-val EmeraldPrimary = Color(0xFF00C853)
+val EmeraldPrimary = Color(0xFF0090C8)
 val EmeraldGlow = Color(0xFF69F0AE)
 val EmeraldDark = Color(0xFF064E3B)
 
