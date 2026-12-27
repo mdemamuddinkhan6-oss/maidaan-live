@@ -1,0 +1,117 @@
+name: Patch v2.7.0
+on:
+  push:
+    paths: ['.github/workflows/patch-v270.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply final update
+        run: |
+          python3 <<'PY'
+          import pathlib, re
+          nl=chr(10)
+          def rw(path, fn):
+              p=pathlib.Path(path); s=p.read_text(); s2=fn(s); print(path, s2!=s); p.write_text(s2)
+          def gradle(s):
+              s=re.sub(r'versionCode\s*=\s*\d+','versionCode = 17',s)
+              return re.sub(r'versionName\s*=\s*"[^"]+"','versionName = "2.7.0"',s)
+          rw('app/build.gradle.kts', gradle)
+          def models(s):
+              if 'scheduledAtMs' not in s:
+                  s=s.replace('val liveEventTimestampMs: Long = 0L,','val liveEventTimestampMs: Long = 0L,'+nl+'    val scheduledAtMs: Long = 0L,',1)
+                  s=s.replace('"dd MMM yyyy, hh:mm a"','"dd MMM yyyy, hh:mm a", "yyyy-MM-dd HH:mm", "dd MMM yyyy, h:mm a"') if '"dd MMM yyyy, hh:mm a"' in s else s
+                  s=s.replace('liveEventTimestampMs = liveEventTimestampMs,','liveEventTimestampMs = liveEventTimestampMs,'+nl+'            scheduledAtMs = readTimestampMillis(data["scheduledAtMs"] ?: data["scheduledAt"] ?: data["startTimeMs"]) ?: readTimestampMillis(data["matchTime"]) ?: 0L,',1)
+              return s
+          rw('app/src/main/java/com/example/data/MaidaanModels.kt', models)
+          def main(s):
+              s=re.sub(r'val shouldShowUpdateGate = updateInfo\.updateRequired && \(updateInfo\.forceUpdate \|\| \(!dismissedUpdateForSession && dismissedUpdateKey != [^)]+\)\)','val shouldShowUpdateGate = updateInfo.updateRequired && !dismissedUpdateForSession && dismissedUpdateKey != updateInfo.updateKey()',s)
+              if 'ScheduleReminder.scheduleAll' not in s:
+                  s=s.replace('val uiState by viewModel.uiState.collectAsState()','val uiState by viewModel.uiState.collectAsState()'+nl+'    LaunchedEffect(uiState.streams) { com.example.notifications.ScheduleReminder.scheduleAll(context, uiState.streams) }',1)
+              return s
+          rw('app/src/main/java/com/example/MainActivity.kt', main)
+          def player(s):
+              if 'DefaultTrackSelector' not in s:
+                  s=s.replace('ExoPlayer.Builder(context)','ExoPlayer.Builder(context).setTrackSelector(androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply { parameters = buildUponParameters().setMaxVideoSize(7680, 4320).setMaxVideoBitrate(Int.MAX_VALUE).build() })',1)
+              return s
+          rw('app/src/main/java/com/example/ui/screens/PlayerScreen.kt', player)
+          def web(s):
+              if 'var locked' not in s:
+                  s=s.replace('import androidx.compose.foundation.background','import androidx.compose.foundation.background'+nl+'import androidx.compose.foundation.clickable'+nl+'import androidx.compose.foundation.interaction.MutableInteractionSource')
+                  s=s.replace('var reloadCount by remember{mutableStateOf(0)}','var reloadCount by remember{mutableStateOf(0)}'+nl+'            var locked by remember{mutableStateOf(false)}')
+                  s=s.replace('Button(onClick={webView?.evaluateJavascript(SOUND_JS,null)','if(!locked) Button(onClick={locked=true},modifier=Modifier.align(Alignment.TopEnd).padding(12.dp)){Text("Lock", fontSize = 18.sp)}'+nl+'                  Button(onClick={webView?.evaluateJavascript(SOUND_JS,null)')
+                  s=s.replace('              }'+nl+'          }'+nl+'      }','              }'+nl+'          }'+nl+'      }')
+                  lock='                  if(locked){ Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){}){ Button(onClick={locked=false},modifier=Modifier.align(Alignment.BottomCenter).padding(20.dp)){Text("Unlock", fontSize = 20.sp)} } }'+nl
+                  idx=s.rfind('Button(onClick={webView?.evaluateJavascript(SOUND_JS')
+                  end=s.find(nl, idx)
+                  s=s[:end+1]+lock+s[end+1:]
+              s=s.replace('fix();setInterval(fix,800);',"try{document.querySelectorAll('select').forEach(function(sel){var best=null,bv=-1;for(var i=0;i<sel.options.length;i++){var t=sel.options[i].textContent;var m=t.match(/(4320|2160|1440|1080|720)/);if(m&&parseInt(m[1])>bv){bv=parseInt(m[1]);best=i;}}if(best!==null){sel.selectedIndex=best;sel.dispatchEvent(new Event('change',{bubbles:true}));}});}catch(x){}fix();setInterval(fix,800);")
+              return s
+          rw('app/src/main/java/com/example/ui/screens/WebsitePlayerScreen.kt', web)
+          def manifest(s):
+              if 'ScheduleReminderReceiver' not in s:
+                  s=s.replace('</application>','<receiver android:name=".notifications.ScheduleReminderReceiver" android:exported="false" />'+nl+'    </application>')
+              return s
+          rw('app/src/main/AndroidManifest.xml', manifest)
+          code=r'''package com.example.notifications
+
+          import android.app.AlarmManager
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import androidx.core.app.NotificationCompat
+          import com.example.MainActivity
+          import com.example.R
+          import com.example.data.StreamItem
+
+          object ScheduleReminder {
+              fun scheduleAll(context: Context, streams: List<StreamItem>) {
+                  val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                  val now = System.currentTimeMillis()
+                  streams.forEach { stream ->
+                      val at = stream.scheduledAtMs
+                      if (at > now) {
+                          val intent = Intent(context, ScheduleReminderReceiver::class.java).putExtra("title", stream.title)
+                          val pending = PendingIntent.getBroadcast(context, stream.id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                          try {
+                              if (Build.VERSION.SDK_INT >= 31 && alarm.canScheduleExactAlarms()) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+                              else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+                          } catch (e: Exception) { try { alarm.set(AlarmManager.RTC_WAKEUP, at, pending) } catch (_: Exception) {} }
+                      }
+                  }
+              }
+          }
+
+          class ScheduleReminderReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("match_schedule", "Match Schedule", NotificationManager.IMPORTANCE_HIGH))
+                  val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                  val title = intent.getStringExtra("title") ?: "Match"
+                  val notification = NotificationCompat.Builder(context, "match_schedule")
+                      .setSmallIcon(R.mipmap.ic_launcher)
+                      .setContentTitle("Match starting now")
+                      .setContentText(title)
+                      .setAutoCancel(true)
+                      .setContentIntent(open)
+                      .build()
+                  try { manager.notify(title.hashCode(), notification) } catch (_: Exception) {}
+              }
+          }
+          '''
+          pathlib.Path('app/src/main/java/com/example/notifications/ScheduleReminder.kt').write_text(code)
+          print('patched v2.7.0')
+          PY
+          rm .github/workflows/patch-v270.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Maidaan Live v2.7.0 lock quality schedule update-once"
+          git push
