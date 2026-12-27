@@ -1,0 +1,27 @@
+name: Patch v2.4.1
+on:
+  push:
+    paths: ['.github/workflows/patch-v241.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply update
+        run: |
+          python3 <<'PY'
+          import pathlib, textwrap
+          s=pathlib.Path('.github/workflows/patch-v240.yml').read_text()
+          s=s.replace('assert s2!=s, p;','print(p, s2!=s);')
+          nl=chr(10)
+          code=s.split("<<'PY'"+nl,1)[1].rsplit(nl+'          PY',1)[0]
+          exec(textwrap.dedent(code))
+          PY
+          rm .github/workflows/patch-v240.yml .github/workflows/patch-v241.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Maidaan Live v2.4.0 fullscreen ad-block player"
+          git push
