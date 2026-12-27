@@ -403,7 +403,7 @@ fun PlayerScreen(
     }
 
     val exoPlayer = remember(context, defaultDataSourceFactory) {
-        ExoPlayer.Builder(context).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(45000, 180000, 2000, 4000).build())
+        ExoPlayer.Builder(context).setTrackSelector(androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply { parameters = buildUponParameters().setMaxVideoSize(7680, 4320).setMaxVideoBitrate(Int.MAX_VALUE).build() }).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(45000, 180000, 2000, 4000).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
             .build()
     }

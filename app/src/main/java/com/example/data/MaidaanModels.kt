@@ -37,6 +37,7 @@ data class StreamItem(
     val startTimeText: String,
     val orderWeight: Long = 0L,
     val liveEventTimestampMs: Long = 0L,
+    val scheduledAtMs: Long = 0L,
 ) {
     val hasServer1: Boolean get() = server1Url.isNotBlank()
     val hasServer2: Boolean get() = server2Url.isNotBlank()
