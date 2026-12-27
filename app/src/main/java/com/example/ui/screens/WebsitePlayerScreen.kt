@@ -22,6 +22,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,8 @@ fun WebsitePlayerScreen(title:String,url:String,onBack:()->Unit){
     val activity=context as? Activity
     var loading by remember{mutableStateOf(true)}
     var webView by remember{mutableStateOf<WebView?>(null)}
+            var reloadCount by remember{mutableStateOf(0)}
+            LaunchedEffect(loading, reloadCount){ if(loading && reloadCount<3){ delay(20000); if(loading){ reloadCount++; loading=true; webView?.reload() } } }
     BackHandler{onBack()}
     DisposableEffect(activity){
         val window=activity?.window
@@ -117,7 +121,7 @@ fun WebsitePlayerScreen(title:String,url:String,onBack:()->Unit){
                 loadUrl(url)
             }
         },update={it.keepScreenOn=true})
-        if(loading)CircularProgressIndicator(Modifier.align(Alignment.Center),color=Color.White)
+        if(loading){ CircularProgressIndicator(Modifier.align(Alignment.Center),color=Color.White); Text("Loading video...",color=Color.White,modifier=Modifier.align(Alignment.Center).padding(top=64.dp)) }
         Button(onClick={webView?.evaluateJavascript(SOUND_JS,null);webView?.evaluateJavascript(ENHANCE_JS,null)},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp)){Text("Sound On", fontSize = 20.sp)}
     }
 }

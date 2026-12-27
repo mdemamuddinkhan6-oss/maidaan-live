@@ -16,8 +16,8 @@ android {
     applicationId = "com.maidaanlive.app"
     minSdk = 24
     targetSdk = 37
-    versionCode = 15
-    versionName = "2.5.0"
+    versionCode = 16
+    versionName = "2.6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

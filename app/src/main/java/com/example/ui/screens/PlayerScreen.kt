@@ -397,13 +397,13 @@ fun PlayerScreen(
     val defaultDataSourceFactory = remember {
         DefaultHttpDataSource.Factory()
             .setUserAgent(DEFAULT_BROWSER_USER_AGENT)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
     }
 
     val exoPlayer = remember(context, defaultDataSourceFactory) {
-        ExoPlayer.Builder(context).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30000, 120000, 2500, 5000).build())
+        ExoPlayer.Builder(context).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(45000, 180000, 2000, 4000).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
             .build()
     }
@@ -475,7 +475,7 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
 
-        if (isTransientPlaybackError(lastPlaybackError) && retryAttemptOnServer < 1) {
+        if (isTransientPlaybackError(lastPlaybackError) && retryAttemptOnServer < 3) {
             isRetrying = true
             isBuffering = true
             hasPlaybackError = false
@@ -527,8 +527,8 @@ fun PlayerScreen(
         val perServerFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(effectiveUserAgent(currentHeaders))
             .setDefaultRequestProperties(buildHlsRequestHeaders(currentHeaders))
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
 
         val mediaItem = MediaItem.Builder()
