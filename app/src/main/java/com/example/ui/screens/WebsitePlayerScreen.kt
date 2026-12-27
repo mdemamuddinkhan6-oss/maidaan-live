@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -49,7 +50,7 @@ object AdBlocker {
     }
 }
 
-private const val ENHANCE_JS="""(function(){try{document.documentElement.style.background='#000';document.body.style.background='#000';document.body.style.overflow='hidden';document.body.style.margin='0';var s=document.createElement('style');s.textContent='video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483646!important}';document.head.appendChild(s);function fix(){document.querySelectorAll('video').forEach(function(v){v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');v.volume=1;if(v.paused){v.muted=false;var p=v.play();if(p&&p.catch){p.catch(function(){v.muted=true;var q=v.play();if(q&&q.then){q.then(function(){setTimeout(function(){v.muted=false;v.volume=1;},600);});}});}}else{v.muted=false;}});}fix();setInterval(fix,1500);}catch(e){}})();"""
+private const val ENHANCE_JS="""(function(){try{if(window.__mlAuto)return;window.__mlAuto=1;document.documentElement.style.background='#000';if(document.body){document.body.style.background='#000';document.body.style.overflow='hidden';document.body.style.margin='0';}var st=document.createElement('style');st.textContent='video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483646!important}';(document.head||document.documentElement).appendChild(st);function playBtn(){var els=document.querySelectorAll('button,[role=button],.play-button,.play-btn,.vjs-big-play-button,.plyr__control--overlaid');for(var i=0;i<els.length;i++){var e=els[i];var t=((e.getAttribute('aria-label')||'')+' '+(e.className||'')+' '+(e.textContent||'')).toLowerCase();if(t.indexOf('play')>=0&&e.offsetParent!==null){try{e.click();}catch(x){}}}}function fix(){var vs=document.querySelectorAll('video');if(!vs.length){playBtn();return;}vs.forEach(function(v){v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');v.removeAttribute('muted');v.volume=1;if(v.paused){v.muted=false;var pr=v.play();if(pr&&pr.catch){pr.catch(function(){playBtn();v.muted=true;var q=v.play();if(q&&q.then){q.then(function(){setTimeout(function(){v.muted=false;v.volume=1;},400);});}});}}else{v.muted=false;}if(!v.__mlFs){v.__mlFs=1;try{var f=v.requestFullscreen&&v.requestFullscreen();if(f&&f.catch)f.catch(function(){});}catch(x){}}});}fix();setInterval(fix,800);document.addEventListener('DOMContentLoaded',fix);}catch(e){}})();"""
 private const val SOUND_JS="""(function(){document.querySelectorAll('video').forEach(function(v){v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});});})();"""
 
 @Composable
@@ -76,6 +77,7 @@ fun WebsitePlayerScreen(title:String,url:String,onBack:()->Unit){
             WebView(ctx).apply{
                 webView=this
                 keepScreenOn=true
+                          setOnKeyListener { _, keyCode, event -> if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) { onBack(); true } else false }
                 setBackgroundColor(AndroidColor.BLACK)
                 layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.apply{
@@ -94,7 +96,8 @@ fun WebsitePlayerScreen(title:String,url:String,onBack:()->Unit){
                     override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse?{
                         return if(AdBlocker.isBlocked(request.url.toString()))WebResourceResponse("text/plain","utf-8",204,"Blocked",emptyMap(),ByteArrayInputStream(ByteArray(0)))else null
                     }
-                    override fun onPageFinished(view:WebView,u:String?){loading=false;view.evaluateJavascript(ENHANCE_JS,null)}
+                    override fun onPageStarted(view:WebView,u:String?,favicon:android.graphics.Bitmap?){view.evaluateJavascript(ENHANCE_JS,null)}
+                              override fun onPageFinished(view:WebView,u:String?){loading=false;view.evaluateJavascript(ENHANCE_JS,null)}
                 }
                 webChromeClient=object:WebChromeClient(){
                     private var customView:View?=null
@@ -115,7 +118,7 @@ fun WebsitePlayerScreen(title:String,url:String,onBack:()->Unit){
             }
         },update={it.keepScreenOn=true})
         if(loading)CircularProgressIndicator(Modifier.align(Alignment.Center),color=Color.White)
-        Button(onClick={webView?.evaluateJavascript(SOUND_JS,null);webView?.evaluateJavascript(ENHANCE_JS,null)},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp)){Text("Sound On")}
+        Button(onClick={webView?.evaluateJavascript(SOUND_JS,null);webView?.evaluateJavascript(ENHANCE_JS,null)},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp)){Text("Sound On", fontSize = 20.sp)}
     }
 }
 
